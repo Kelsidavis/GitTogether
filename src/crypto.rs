@@ -1,4 +1,5 @@
 use anyhow::{anyhow, Result};
+use base64::Engine;
 use chacha20poly1305::{aead::Aead, KeyInit, XChaCha20Poly1305};
 use hkdf::Hkdf;
 use rand::rngs::OsRng;
@@ -194,4 +195,50 @@ pub fn random_nonce_hex(num_bytes: usize) -> String {
     let mut buf = vec![0u8; num_bytes];
     OsRng.fill_bytes(&mut buf);
     hex::encode(buf)
+}
+
+/// Convert an Ed25519 public key (32 bytes) to an X25519 public key.
+/// Uses the birational map: u = (1 + y) / (1 - y) mod p
+/// where y is the Edwards y-coordinate and u is the Montgomery u-coordinate.
+pub fn ed25519_pubkey_to_x25519(ed25519_pub: &[u8; 32]) -> PublicKey {
+    use curve25519_dalek::edwards::CompressedEdwardsY;
+    use curve25519_dalek::montgomery::MontgomeryPoint;
+
+    let compressed = CompressedEdwardsY::from_slice(ed25519_pub).unwrap();
+    let edwards_point = compressed.decompress().expect("invalid Ed25519 public key");
+    let montgomery: MontgomeryPoint = edwards_point.to_montgomery();
+    PublicKey::from(montgomery.to_bytes())
+}
+
+/// Parse an SSH ed25519 public key line and return the raw 32-byte key.
+/// Input format: "ssh-ed25519 AAAA...base64... optional-comment"
+pub fn parse_ssh_ed25519(line: &str) -> Result<[u8; 32]> {
+    let parts: Vec<&str> = line.trim().split_whitespace().collect();
+    if parts.len() < 2 || parts[0] != "ssh-ed25519" {
+        return Err(anyhow!("not an ssh-ed25519 key"));
+    }
+
+    // Decode base64
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(parts[1])
+        .map_err(|_| anyhow!("invalid base64 in SSH key"))?;
+
+    // SSH key format: [4 bytes len]["ssh-ed25519"][4 bytes len][32 bytes key]
+    if decoded.len() < 4 + 11 + 4 + 32 {
+        return Err(anyhow!("SSH key too short"));
+    }
+
+    // Read the type string length
+    let type_len = u32::from_be_bytes(decoded[0..4].try_into().unwrap()) as usize;
+    let key_offset = 4 + type_len + 4;
+
+    if decoded.len() < key_offset + 32 {
+        return Err(anyhow!("SSH key data too short"));
+    }
+
+    let key: [u8; 32] = decoded[key_offset..key_offset + 32]
+        .try_into()
+        .map_err(|_| anyhow!("invalid key length"))?;
+
+    Ok(key)
 }

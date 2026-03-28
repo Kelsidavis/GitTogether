@@ -72,9 +72,9 @@ enum Commands {
         channel: String,
     },
 
-    /// Invite a member by their public key
+    /// Invite a member by @github-username or public key
     Invite {
-        /// Hex-encoded public key or path to a .pub file
+        /// @github-username, hex-encoded public key, or path to a .pub file
         pubkey: String,
     },
 
@@ -178,11 +178,12 @@ fn cmd_clone(url: &str, dir: Option<&str>) -> Result<()> {
 
     println!("{} cloned server into {}/", "+".green().bold(), dir_name);
     if accessible.is_empty() {
+        // Auto-submit join request
+        let _ = repo.submit_pending_join(&identity);
         println!(
-            "  {} no channel access — ask an admin to run:",
+            "  {} submitted join request — ask an admin to approve you",
             "!".yellow().bold()
         );
-        println!("  gittogether invite {}", identity.public_key_hex());
     } else {
         let names: Vec<_> = accessible.iter().map(|c| format!("#{}", c)).collect();
         println!("  channels: {}", names.join(", "));
@@ -317,19 +318,29 @@ fn cmd_invite(pubkey_input: &str) -> Result<()> {
     let identity = config::ensure_identity()?;
     let repo = repo::Repo::open_cwd()?;
 
-    let pubkey_hex = if Path::new(pubkey_input).exists() {
-        std::fs::read_to_string(pubkey_input)?.trim().to_string()
+    if let Some(username) = pubkey_input.strip_prefix('@') {
+        // GitHub username invite
+        let fp = repo.invite_github_user(username, &identity)?;
+        repo.commit_and_push(&format!("[gt] member:add {} (@{})", fp, username))?;
+        println!(
+            "{} invited @{} ({})",
+            "+".green().bold(),
+            username,
+            fp.cyan()
+        );
     } else {
-        pubkey_input.to_string()
-    };
-
-    let pubkey = crypto::Identity::public_key_from_hex(&pubkey_hex)?;
-    let fp = repo.add_member(&pubkey, &identity)?;
-
-    repo.commit_and_push(&format!("[gt] member:add {}", fp))?;
-
-    println!("{} invited member {}", "+".green().bold(), fp.cyan());
-    println!("  Remember to add them as a GitHub collaborator too.");
+        // Existing hex pubkey flow
+        let pubkey_hex = if Path::new(pubkey_input).exists() {
+            std::fs::read_to_string(pubkey_input)?.trim().to_string()
+        } else {
+            pubkey_input.to_string()
+        };
+        let pubkey = crypto::Identity::public_key_from_hex(&pubkey_hex)?;
+        let fp = repo.add_member(&pubkey, &identity)?;
+        repo.commit_and_push(&format!("[gt] member:add {}", fp))?;
+        println!("{} invited member {}", "+".green().bold(), fp.cyan());
+        println!("  Remember to add them as a GitHub collaborator too.");
+    }
     Ok(())
 }
 

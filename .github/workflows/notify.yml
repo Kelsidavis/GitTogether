@@ -1,0 +1,29 @@
+name: Notify on new messages
+on:
+  push:
+    branches: [main]
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    if: startsWith(github.event.head_commit.message, '[gt] msg:')
+    steps:
+      - name: Parse commit message
+        id: parse
+        run: |
+          MSG="${{ github.event.head_commit.message }}"
+          # Extract channel from "[gt] msg:channelname N"
+          CHANNEL=$(echo "$MSG" | sed -n 's/\[gt\] msg:\([^ ]*\).*/\1/p')
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+
+      - name: Send notification
+        if: env.NTFY_TOPIC != ''
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          curl -s \
+            -H "Title: ${{ github.event.repository.name }}" \
+            -H "Tags: speech_balloon" \
+            -H "Priority: default" \
+            -d "New message in #${{ steps.parse.outputs.channel }}" \
+            "https://ntfy.sh/${NTFY_TOPIC}" || true

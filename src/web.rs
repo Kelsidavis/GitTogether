@@ -82,6 +82,28 @@ struct CreateChReq {
     name: String,
 }
 
+#[derive(Deserialize)]
+struct GhInviteReq {
+    path: String,
+    username: String,
+}
+
+#[derive(Serialize)]
+struct PendingMember {
+    fingerprint: String,
+}
+
+#[derive(Serialize)]
+struct PendingResp {
+    pending: Vec<PendingMember>,
+}
+
+#[derive(Deserialize)]
+struct ApproveReq {
+    path: String,
+    fingerprint: String,
+}
+
 // ── New response types ──────────────────────────────────────────────────────
 
 #[derive(Serialize)]
@@ -202,6 +224,21 @@ fn route(req: &mut tiny_http::Request, method: &Method, url: &str, wd: &Path) ->
         (Method::Post, "/api/server/create-channel") => {
             let b: CreateChReq = body_json(req)?;
             json(&h_create_channel(Path::new(&b.path), &b.name)?)
+        }
+        (Method::Post, "/api/server/invite-github") => {
+            let b: GhInviteReq = body_json(req)?;
+            json(&h_invite_github(Path::new(&b.path), &b.username)?)
+        }
+        (Method::Get, "/api/server/pending") => {
+            let q = qs(url);
+            let p = q
+                .get("path")
+                .ok_or_else(|| anyhow::anyhow!("missing path"))?;
+            json(&h_pending(Path::new(p))?)
+        }
+        (Method::Post, "/api/server/approve") => {
+            let b: ApproveReq = body_json(req)?;
+            json(&h_approve(Path::new(&b.path), &b.fingerprint)?)
         }
 
         _ => Ok(Response::from_string("not found").with_status_code(404)),
@@ -387,6 +424,34 @@ fn h_create_channel(path: &Path, name: &str) -> Result<serde_json::Value> {
 
     r.create_channel(name, &identity)?;
     r.commit_and_push(&format!("[gt] channel:create {}", name))?;
+    Ok(serde_json::json!({"ok": true}))
+}
+
+fn h_invite_github(path: &Path, username: &str) -> Result<serde_json::Value> {
+    let identity = config::ensure_identity()?;
+    let r = repo::Repo::open(path)?;
+    let fp = r.invite_github_user(username, &identity)?;
+    r.commit_and_push(&format!("[gt] member:add {} (@{})", fp, username))?;
+    Ok(serde_json::json!({"ok": true, "fingerprint": fp, "username": username}))
+}
+
+fn h_pending(path: &Path) -> Result<PendingResp> {
+    let r = repo::Repo::open(path)?;
+    let pending = r.list_pending()?;
+    Ok(PendingResp {
+        pending: pending
+            .iter()
+            .map(|(fp, _)| PendingMember {
+                fingerprint: fp.clone(),
+            })
+            .collect(),
+    })
+}
+
+fn h_approve(path: &Path, fingerprint: &str) -> Result<serde_json::Value> {
+    let identity = config::ensure_identity()?;
+    let r = repo::Repo::open(path)?;
+    r.approve_pending(fingerprint, &identity)?;
     Ok(serde_json::json!({"ok": true}))
 }
 

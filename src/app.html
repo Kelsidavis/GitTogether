@@ -234,6 +234,14 @@ input::placeholder{color:var(--mu)}
     <button class="btn btn-o btn-sm" onclick="copy(document.getElementById('d-clone-url'))">Copy</button>
   </div>
 
+  <h3>Invite by GitHub Username</h3>
+  <p class="sm mu mb">Invite someone using their GitHub username. We'll fetch their SSH key automatically.</p>
+  <div style="display:flex;gap:8px">
+    <input type="text" id="d-gh-user" placeholder="@username" style="font-size:13px">
+    <button class="btn btn-p btn-sm" onclick="doGhInvite()">Invite</button>
+  </div>
+  <div class="err hidden" id="e-gh-inv"></div>
+
   <h3>Invite by Public Key</h3>
   <div class="copy-row">
     <input type="text" id="d-invite-pk" placeholder="Paste their public key (hex)">
@@ -246,6 +254,9 @@ input::placeholder{color:var(--mu)}
 
   <h3>Members</h3>
   <div id="d-members"></div>
+
+  <h3>Pending Approvals</h3>
+  <div id="d-pending"></div>
 </div>
 
 <!-- New Channel Modal -->
@@ -507,7 +518,9 @@ async function openInviteDrawer() {
   $('drawer-overlay').classList.add('open');
   $('drawer').classList.add('open');
   $('e-invite').classList.add('hidden');
+  $('e-gh-inv').classList.add('hidden');
   $('d-invite-pk').value = '';
+  $('d-gh-user').value = '';
 
   // My pubkey
   if (S.id) $('d-my-pk').textContent = S.id.pubkey;
@@ -520,16 +533,8 @@ async function openInviteDrawer() {
     $('d-clone-url').value = '(no remote set)';
   }
 
-  // Members
-  try {
-    const data = await api('GET', '/api/server/members?path=' + encodeURIComponent(S.cur));
-    const myFp = S.id ? S.id.fingerprint : '';
-    $('d-members').innerHTML = data.members.map(m =>
-      `<div class="member-item${m.fingerprint === myFp ? ' is-you' : ''}">${esc(m.fingerprint)}${m.fingerprint === myFp ? ' <span class="you-label">(you)</span>' : ''}</div>`
-    ).join('') || '<p class="mu sm">No members</p>';
-  } catch (e) {
-    $('d-members').innerHTML = '<p class="mu sm">Failed to load</p>';
-  }
+  // Members + pending
+  loadMembers();
 }
 
 function closeInviteDrawer() {
@@ -548,7 +553,7 @@ async function doInvite() {
     const r = await api('POST', '/api/server/invite', { path: S.cur, pubkey: pk });
     $('d-invite-pk').value = '';
     // Refresh members
-    await openInviteDrawer();
+    loadMembers();
   } catch (e) {
     err.textContent = e.message;
     err.classList.remove('hidden');
@@ -556,6 +561,53 @@ async function doInvite() {
     btn.innerHTML = 'Add';
     btn.disabled = false;
   }
+}
+
+async function doGhInvite() {
+  const inp = $('d-gh-user');
+  const err = $('e-gh-inv');
+  let user = inp.value.trim();
+  if (!user) return;
+  if (user.startsWith('@')) user = user.slice(1);
+  err.classList.add('hidden');
+  try {
+    await api('POST', '/api/server/invite-github', { path: S.cur, username: user });
+    inp.value = '';
+    loadMembers();
+  } catch (e) { err.textContent = e.message; err.classList.remove('hidden'); }
+}
+
+async function loadMembers() {
+  try {
+    const data = await api('GET', '/api/server/members?path=' + encodeURIComponent(S.cur));
+    const myFp = S.id ? S.id.fingerprint : '';
+    $('d-members').innerHTML = data.members.map(m =>
+      `<div class="member-item${m.fingerprint === myFp ? ' is-you' : ''}">${esc(m.fingerprint)}${m.fingerprint === myFp ? ' <span class="you-label">(you)</span>' : ''}</div>`
+    ).join('') || '<p class="mu sm">No members</p>';
+  } catch (e) {
+    $('d-members').innerHTML = '<p class="mu sm">Failed to load</p>';
+  }
+
+  // Load pending approvals
+  try {
+    const pd = await api('GET', '/api/server/pending?path=' + encodeURIComponent(S.cur));
+    if (pd.pending.length) {
+      $('d-pending').innerHTML = pd.pending.map(p =>
+        `<div class="member-item" style="justify-content:space-between">${esc(p.fingerprint)}<button class="btn btn-s btn-sm" onclick="doApprove('${esc(p.fingerprint)}')">Approve</button></div>`
+      ).join('');
+    } else {
+      $('d-pending').innerHTML = '<p class="mu sm">None</p>';
+    }
+  } catch (e) {
+    $('d-pending').innerHTML = '<p class="mu sm">Failed to load</p>';
+  }
+}
+
+async function doApprove(fp) {
+  try {
+    await api('POST', '/api/server/approve', { path: S.cur, fingerprint: fp });
+    loadMembers();
+  } catch (e) { alert(e.message); }
 }
 
 // ── New channel modal ───────────────────────────────────────────────────────

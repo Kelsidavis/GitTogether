@@ -5,6 +5,18 @@ use x25519_dalek::PublicKey;
 use crate::crypto::{self, Identity};
 use crate::model::{ChannelMeta, Message, ServerMeta};
 
+fn parse_github_owner_repo(url: &str) -> Option<String> {
+    // Handle SSH: git@github.com:Owner/Repo.git
+    if let Some(rest) = url.strip_prefix("git@github.com:") {
+        return Some(rest.trim_end_matches(".git").to_string());
+    }
+    // Handle HTTPS: https://github.com/Owner/Repo.git
+    if let Some(rest) = url.strip_prefix("https://github.com/") {
+        return Some(rest.trim_end_matches(".git").to_string());
+    }
+    None
+}
+
 pub struct Repo {
     pub path: PathBuf,
 }
@@ -318,6 +330,131 @@ impl Repo {
         }
 
         Ok(fp)
+    }
+
+    /// Add a member by GitHub username: fetch SSH keys, convert, encrypt.
+    pub fn invite_github_user(&self, username: &str, own_identity: &Identity) -> Result<String> {
+        // Fetch SSH keys from GitHub
+        let url = format!("https://github.com/{}.keys", username);
+        let output = std::process::Command::new("curl")
+            .args(["-fsSL", &url])
+            .output()
+            .context("failed to fetch GitHub SSH keys")?;
+
+        if !output.status.success() {
+            bail!("could not fetch keys for @{} — check the username", username);
+        }
+
+        let keys_text = String::from_utf8_lossy(&output.stdout);
+        if keys_text.trim().is_empty() {
+            bail!("@{} has no public SSH keys on GitHub", username);
+        }
+
+        // Find an Ed25519 key
+        let ed25519_line = keys_text
+            .lines()
+            .find(|l| l.starts_with("ssh-ed25519"))
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "@{} has no Ed25519 SSH key — they need to add one at github.com/settings/keys",
+                    username
+                )
+            })?;
+
+        // Parse and convert
+        let ed25519_pub = crypto::parse_ssh_ed25519(ed25519_line)?;
+        let x25519_pub = crypto::ed25519_pubkey_to_x25519(&ed25519_pub);
+
+        // Add as member (reuses existing add_member logic)
+        let fp = self.add_member(&x25519_pub, own_identity)?;
+
+        // Store GitHub username mapping
+        let meta_dir = self.path.join(".gittogether/members");
+        std::fs::create_dir_all(&meta_dir)?;
+        std::fs::write(meta_dir.join(format!("{}.github", fp)), username)?;
+
+        // Try to add as GitHub collaborator
+        let repo_url = self.git(&["remote", "get-url", "origin"]).unwrap_or_default();
+        if !repo_url.is_empty() {
+            if let Some(owner_repo) = parse_github_owner_repo(&repo_url) {
+                let _ = std::process::Command::new("gh")
+                    .args([
+                        "api",
+                        "--method",
+                        "PUT",
+                        &format!("/repos/{}/collaborators/{}", owner_repo, username),
+                        "-f",
+                        "permission=push",
+                    ])
+                    .output();
+            }
+        }
+
+        Ok(fp)
+    }
+
+    /// Write our pubkey to the pending directory for admin approval.
+    pub fn submit_pending_join(&self, identity: &Identity) -> Result<()> {
+        let fp = identity.fingerprint();
+        let pending_dir = self.path.join(".gittogether/pending");
+        std::fs::create_dir_all(&pending_dir)?;
+        std::fs::write(
+            pending_dir.join(format!("{}.pub", fp)),
+            identity.public_key_hex(),
+        )?;
+
+        // Try to commit and push
+        self.git(&["add", "-A"])?;
+        let status = self.git(&["status", "--porcelain"])?;
+        if !status.trim().is_empty() {
+            self.git(&["commit", "-m", &format!("[gt] join-request {}", fp)])?;
+            // Best effort push — may fail if not a collaborator
+            let _ = self.git(&["push"]);
+        }
+
+        Ok(())
+    }
+
+    /// List pending join requests
+    pub fn list_pending(&self) -> Result<Vec<(String, PublicKey)>> {
+        let dir = self.path.join(".gittogether/pending");
+        let mut pending = Vec::new();
+        if !dir.exists() {
+            return Ok(pending);
+        }
+
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("pub") {
+                let fp = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                let hex_str = std::fs::read_to_string(&path)?;
+                if let Ok(pk) = Identity::public_key_from_hex(&hex_str) {
+                    pending.push((fp, pk));
+                }
+            }
+        }
+        Ok(pending)
+    }
+
+    /// Approve a pending member: move from pending to members, encrypt keys.
+    pub fn approve_pending(&self, fingerprint: &str, own_identity: &Identity) -> Result<()> {
+        let pending_path = self
+            .path
+            .join(format!(".gittogether/pending/{}.pub", fingerprint));
+        let hex_str = std::fs::read_to_string(&pending_path)
+            .with_context(|| format!("no pending request for {}", fingerprint))?;
+        let pubkey = Identity::public_key_from_hex(&hex_str)?;
+
+        self.add_member(&pubkey, own_identity)?;
+        std::fs::remove_file(&pending_path)?;
+
+        self.commit_and_push(&format!("[gt] member:approve {}", fingerprint))?;
+        Ok(())
     }
 
     /// Load server metadata.
