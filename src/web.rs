@@ -111,6 +111,21 @@ struct KickReq {
     fingerprint: String,
 }
 
+#[derive(Deserialize)]
+struct EditReq {
+    path: String,
+    channel: String,
+    msg_id: String,
+    content: String,
+}
+
+#[derive(Deserialize)]
+struct DeleteReq {
+    path: String,
+    channel: String,
+    msg_id: String,
+}
+
 // ── New response types ──────────────────────────────────────────────────────
 
 #[derive(Serialize)]
@@ -258,6 +273,15 @@ fn route(req: &mut tiny_http::Request, method: &Method, url: &str, wd: &Path) ->
             let p = q.get("path").ok_or_else(|| anyhow::anyhow!("missing path"))?;
             let ch = q.get("channel").ok_or_else(|| anyhow::anyhow!("missing channel"))?;
             json(&h_pin(Path::new(p), ch)?)
+        }
+
+        (Method::Post, "/api/server/edit") => {
+            let b: EditReq = body_json(req)?;
+            json(&h_edit(Path::new(&b.path), &b.channel, &b.msg_id, &b.content)?)
+        }
+        (Method::Post, "/api/server/delete") => {
+            let b: DeleteReq = body_json(req)?;
+            json(&h_delete(Path::new(&b.path), &b.channel, &b.msg_id)?)
         }
 
         _ => Ok(Response::from_string("not found").with_status_code(404)),
@@ -500,6 +524,26 @@ fn h_kick(path: &Path, fingerprint: &str) -> Result<serde_json::Value> {
     let r = repo::Repo::open(path)?;
     r.remove_member(fingerprint, &identity)?;
     r.commit_and_push(&format!("[gt] member:remove {} (keys rotated)", fingerprint))?;
+    Ok(serde_json::json!({"ok": true}))
+}
+
+fn h_edit(path: &Path, channel: &str, msg_id: &str, content: &str) -> Result<serde_json::Value> {
+    let identity = config::ensure_identity()?;
+    let r = repo::Repo::open(path)?;
+    let _ = r.pull();
+    let key = r.load_channel_key(channel, &identity)?;
+    r.edit_message(channel, msg_id, content, &identity, &key)?;
+    r.commit_and_push(&format!("[gt] edit:{} 1", channel))?;
+    Ok(serde_json::json!({"ok": true}))
+}
+
+fn h_delete(path: &Path, channel: &str, msg_id: &str) -> Result<serde_json::Value> {
+    let identity = config::ensure_identity()?;
+    let r = repo::Repo::open(path)?;
+    let _ = r.pull();
+    let key = r.load_channel_key(channel, &identity)?;
+    r.delete_message(channel, msg_id, &identity, &key)?;
+    r.commit_and_push(&format!("[gt] del:{} 1", channel))?;
     Ok(serde_json::json!({"ok": true}))
 }
 

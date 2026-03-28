@@ -11,6 +11,25 @@ pub struct Message {
     pub reply_to: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttl: Option<u32>, // days until expiration, None = never expires
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sig: Option<String>, // hex-encoded Ed25519 signature
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EditEvent {
+    pub v: u8,
+    pub target: String,  // message ID to edit
+    pub author: String,
+    pub ts: i64,
+    pub new_content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteEvent {
+    pub v: u8,
+    pub target: String,  // message ID to delete
+    pub author: String,
+    pub ts: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

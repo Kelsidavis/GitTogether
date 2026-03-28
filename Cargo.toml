@@ -20,4 +20,5 @@ sha2 = "0.10"
 tiny_http = "0.12"
 base64 = { version = "0.22", features = ["std"] }
 curve25519-dalek = { version = "4", features = ["alloc"] }
+ed25519-dalek = { version = "2", features = ["rand_core"] }
 x25519-dalek = { version = "2", features = ["static_secrets"] }

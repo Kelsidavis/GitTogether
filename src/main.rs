@@ -105,6 +105,38 @@ enum Commands {
 
     /// List server members
     Members,
+
+    /// Edit a message
+    Edit {
+        /// Channel name
+        channel: String,
+        /// Message ID (e.g. msg_1711627381123)
+        #[arg(name = "msg-id")]
+        msg_id: String,
+        /// New content
+        content: String,
+    },
+
+    /// Delete a message
+    Delete {
+        /// Channel name
+        channel: String,
+        /// Message ID (e.g. msg_1711627381123)
+        #[arg(name = "msg-id")]
+        msg_id: String,
+    },
+
+    /// Search messages
+    Search {
+        /// Search query
+        query: String,
+        /// Limit to a specific channel
+        #[arg(short, long)]
+        channel: Option<String>,
+        /// Maximum results
+        #[arg(short = 'n', long, default_value = "20")]
+        limit: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -141,6 +173,8 @@ fn run(cli: Cli) -> Result<()> {
         },
         Some(Commands::Send { channel, message, ttl }) => cmd_send(&channel, &message, ttl),
         Some(Commands::Read { channel, limit }) => cmd_read(&channel, limit),
+        Some(Commands::Edit { channel, msg_id, content }) => cmd_edit(&channel, &msg_id, &content),
+        Some(Commands::Delete { channel, msg_id }) => cmd_delete(&channel, &msg_id),
         Some(Commands::Watch { channel }) => cmd_watch(&channel),
         Some(Commands::Cleanup) => cmd_cleanup(),
         Some(Commands::Pin { channel, verify }) => cmd_pin(&channel, verify.as_deref()),
@@ -148,6 +182,7 @@ fn run(cli: Cli) -> Result<()> {
         Some(Commands::Kick { fingerprint }) => cmd_kick(&fingerprint),
         Some(Commands::ExportKey) => cmd_export_key(),
         Some(Commands::Members) => cmd_members(),
+        Some(Commands::Search { query, channel, limit }) => cmd_search(&query, channel.as_deref(), limit),
     }
 }
 
@@ -156,9 +191,13 @@ fn run(cli: Cli) -> Result<()> {
 fn cmd_identity() -> Result<()> {
     let identity = config::ensure_identity()?;
     println!("{}", "Identity".bold());
-    println!("  fingerprint: {}", identity.fingerprint().cyan());
-    println!("  public key:  {}", identity.public_key_hex().dimmed());
-    println!("  config dir:  {}", config::config_dir().display());
+    println!("  fingerprint:  {}", identity.fingerprint().cyan());
+    println!("  public key:   {}", identity.public_key_hex().dimmed());
+    let signing_hex = identity.signing_public_hex();
+    if !signing_hex.is_empty() {
+        println!("  signing key:  {}", signing_hex.dimmed());
+    }
+    println!("  config dir:   {}", config::config_dir().display());
     Ok(())
 }
 
@@ -233,6 +272,7 @@ fn cmd_channels() -> Result<()> {
     let identity = config::ensure_identity()?;
     let repo = repo::Repo::open_cwd()?;
     let channels = repo.list_channels()?;
+    let server_path = repo.path.to_string_lossy().to_string();
 
     if channels.is_empty() {
         println!("No channels.");
@@ -240,12 +280,30 @@ fn cmd_channels() -> Result<()> {
     }
 
     for ch in &channels {
-        let icon = if repo.load_channel_key(ch, &identity).is_ok() {
-            "+".green().to_string()
+        let access = repo.load_channel_key(ch, &identity).is_ok();
+        if access {
+            let files = repo.list_message_files(ch)?;
+            let last_read_ts = config::last_read(&server_path, ch);
+
+            // Count unread by checking filenames (timestamp is in the filename)
+            let unread = files.iter().filter(|f| {
+                f.file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.split('-').next())
+                    .and_then(|ts| ts.parse::<i64>().ok())
+                    .map(|ts| ts > last_read_ts)
+                    .unwrap_or(false)
+            }).count();
+
+            let unread_str = if unread > 0 {
+                format!(" ({})", unread).yellow().to_string()
+            } else {
+                String::new()
+            };
+            println!("  {} #{}{}", "+".green(), ch, unread_str);
         } else {
-            "x".red().to_string()
-        };
-        println!("  {} #{}", icon, ch);
+            println!("  {} #{}", "x".red(), ch);
+        }
     }
 
     Ok(())
@@ -321,6 +379,34 @@ fn cmd_send(channel: &str, content: &str, ttl: Option<u32>) -> Result<()> {
     Ok(())
 }
 
+fn cmd_edit(channel: &str, msg_id: &str, content: &str) -> Result<()> {
+    let identity = config::ensure_identity()?;
+    let repo = repo::Repo::open_cwd()?;
+
+    let _ = repo.pull();
+
+    let channel_key = repo.load_channel_key(channel, &identity)?;
+    repo.edit_message(channel, msg_id, content, &identity, &channel_key)?;
+    repo.commit_and_push(&format!("[gt] edit:{} 1", channel))?;
+
+    println!("{} edited {}", "+".green().bold(), msg_id);
+    Ok(())
+}
+
+fn cmd_delete(channel: &str, msg_id: &str) -> Result<()> {
+    let identity = config::ensure_identity()?;
+    let repo = repo::Repo::open_cwd()?;
+
+    let _ = repo.pull();
+
+    let channel_key = repo.load_channel_key(channel, &identity)?;
+    repo.delete_message(channel, msg_id, &identity, &channel_key)?;
+    repo.commit_and_push(&format!("[gt] del:{} 1", channel))?;
+
+    println!("{} deleted {}", "+".green().bold(), msg_id);
+    Ok(())
+}
+
 fn cmd_read(channel: &str, limit: usize) -> Result<()> {
     let identity = config::ensure_identity()?;
     let repo = repo::Repo::open_cwd()?;
@@ -343,6 +429,11 @@ fn cmd_read(channel: &str, limit: usize) -> Result<()> {
     println!();
     for msg in &messages {
         print_message(msg);
+    }
+
+    // Mark channel as read up to the latest message
+    if let Some(last) = messages.last() {
+        config::mark_read(&repo.path.to_string_lossy(), channel, last.ts);
     }
 
     Ok(())
@@ -477,12 +568,21 @@ fn cmd_export_key() -> Result<()> {
     let export_path = std::env::current_dir()?.join("gittogether-key-backup.txt");
 
     let secret_hex = std::fs::read_to_string(config::config_dir().join("identity.secret"))?;
-    let backup = format!(
+    let signing_secret_hex = std::fs::read_to_string(config::config_dir().join("signing.secret"))
+        .unwrap_or_default();
+    let mut backup = format!(
         "# gittogether identity backup\n# fingerprint: {}\n# KEEP THIS FILE SECRET\nsecret: {}\npublic: {}\n",
         identity.fingerprint(),
         secret_hex.trim(),
         identity.public_key_hex(),
     );
+    if !signing_secret_hex.trim().is_empty() {
+        backup.push_str(&format!(
+            "signing_secret: {}\nsigning_public: {}\n",
+            signing_secret_hex.trim(),
+            identity.signing_public_hex(),
+        ));
+    }
 
     std::fs::write(&export_path, &backup)?;
     println!("{} exported to {}", "+".green().bold(), export_path.display());
@@ -509,6 +609,57 @@ fn cmd_members() -> Result<()> {
     Ok(())
 }
 
+fn cmd_search(query: &str, channel: Option<&str>, limit: usize) -> Result<()> {
+    let identity = config::ensure_identity()?;
+    let repo = repo::Repo::open_cwd()?;
+    let _ = repo.pull();
+
+    let channels = match channel {
+        Some(ch) => vec![ch.to_string()],
+        None => repo.list_channels()?,
+    };
+
+    let query_lower = query.to_lowercase();
+    let mut results = Vec::new();
+
+    for ch in &channels {
+        if let Ok(channel_key) = repo.load_channel_key(ch, &identity) {
+            let messages = repo.read_messages(ch, &channel_key, 500)?;
+            for msg in messages {
+                if msg.content.to_lowercase().contains(&query_lower) {
+                    results.push((ch.clone(), msg));
+                }
+            }
+        }
+    }
+
+    // Sort by timestamp, most recent first
+    results.sort_by(|a, b| b.1.ts.cmp(&a.1.ts));
+    results.truncate(limit);
+
+    if results.is_empty() {
+        println!("No results for '{}'.", query);
+        return Ok(());
+    }
+
+    println!("{} result(s) for '{}':", results.len(), query);
+    println!();
+    for (ch, msg) in &results {
+        let time = chrono::DateTime::from_timestamp_millis(msg.ts)
+            .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_else(|| "????-??-?? ??:??".to_string());
+        println!(
+            " #{} {} {} {}",
+            ch.cyan(),
+            time.dimmed(),
+            msg.author.cyan(),
+            msg.content
+        );
+    }
+
+    Ok(())
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn print_message(msg: &model::Message) {
@@ -517,9 +668,10 @@ fn print_message(msg: &model::Message) {
         .unwrap_or_else(|| "??:??".to_string());
 
     println!(
-        " {} {} {}",
+        " {} {} {} {}",
         time.dimmed(),
         msg.author.cyan(),
-        msg.content
+        msg.content,
+        format!("[{}]", msg.id).dimmed()
     );
 }

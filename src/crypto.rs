@@ -1,6 +1,7 @@
 use anyhow::{anyhow, Result};
 use base64::Engine;
 use chacha20poly1305::{aead::Aead, KeyInit, XChaCha20Poly1305};
+use ed25519_dalek::SigningKey;
 use hkdf::Hkdf;
 use rand::rngs::OsRng;
 use rand::RngCore;
@@ -11,6 +12,8 @@ use x25519_dalek::{PublicKey, StaticSecret};
 pub struct Identity {
     secret_bytes: [u8; 32],
     pub public: PublicKey,
+    signing_secret: Option<SigningKey>,
+    pub signing_public: Option<ed25519_dalek::VerifyingKey>,
 }
 
 impl Identity {
@@ -19,9 +22,17 @@ impl Identity {
         OsRng.fill_bytes(&mut secret_bytes);
         let secret = StaticSecret::from(secret_bytes);
         let public = PublicKey::from(&secret);
+
+        let mut signing_seed = [0u8; 32];
+        OsRng.fill_bytes(&mut signing_seed);
+        let signing_secret = SigningKey::from_bytes(&signing_seed);
+        let signing_public = signing_secret.verifying_key();
+
         Self {
             secret_bytes,
             public,
+            signing_secret: Some(signing_secret),
+            signing_public: Some(signing_public),
         }
     }
 
@@ -44,6 +55,12 @@ impl Identity {
             dir.join("identity.pub"),
             hex::encode(self.public.as_bytes()),
         )?;
+        if let Some(ref sk) = self.signing_secret {
+            std::fs::write(dir.join("signing.secret"), hex::encode(sk.to_bytes()))?;
+        }
+        if let Some(ref pk) = self.signing_public {
+            std::fs::write(dir.join("signing.pub"), hex::encode(pk.to_bytes()))?;
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -51,6 +68,12 @@ impl Identity {
                 dir.join("identity.secret"),
                 std::fs::Permissions::from_mode(0o600),
             )?;
+            if self.signing_secret.is_some() {
+                std::fs::set_permissions(
+                    dir.join("signing.secret"),
+                    std::fs::Permissions::from_mode(0o600),
+                )?;
+            }
         }
         Ok(())
     }
@@ -63,9 +86,45 @@ impl Identity {
             .map_err(|_| anyhow!("invalid secret key"))?;
         let secret = StaticSecret::from(secret_bytes);
         let public = PublicKey::from(&secret);
+
+        // Load or auto-generate Ed25519 signing keypair
+        let (signing_secret, signing_public) =
+            match std::fs::read_to_string(dir.join("signing.secret")) {
+                Ok(hex_str) => {
+                    let seed: [u8; 32] = hex::decode(hex_str.trim())?
+                        .try_into()
+                        .map_err(|_| anyhow!("invalid signing secret key"))?;
+                    let sk = SigningKey::from_bytes(&seed);
+                    let pk = sk.verifying_key();
+                    (Some(sk), Some(pk))
+                }
+                Err(_) => {
+                    // Auto-generate signing keys for old identities
+                    let mut seed = [0u8; 32];
+                    OsRng.fill_bytes(&mut seed);
+                    let sk = SigningKey::from_bytes(&seed);
+                    let pk = sk.verifying_key();
+                    // Persist the new signing keys
+                    std::fs::write(dir.join("signing.secret"), hex::encode(sk.to_bytes()))?;
+                    std::fs::write(dir.join("signing.pub"), hex::encode(pk.to_bytes()))?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        std::fs::set_permissions(
+                            dir.join("signing.secret"),
+                            std::fs::Permissions::from_mode(0o600),
+                        )?;
+                    }
+                    eprintln!("note: generated Ed25519 signing keypair for existing identity");
+                    (Some(sk), Some(pk))
+                }
+            };
+
         Ok(Self {
             secret_bytes,
             public,
+            signing_secret,
+            signing_public,
         })
     }
 
@@ -75,12 +134,39 @@ impl Identity {
             .map_err(|_| anyhow!("invalid public key (expected 64 hex chars)"))?;
         Ok(PublicKey::from(bytes))
     }
+
+    pub fn sign(&self, data: &[u8]) -> Result<String> {
+        let sk = self
+            .signing_secret
+            .as_ref()
+            .ok_or_else(|| anyhow!("no signing key"))?;
+        use ed25519_dalek::Signer;
+        let sig = sk.sign(data);
+        Ok(hex::encode(sig.to_bytes()))
+    }
+
+    pub fn signing_public_hex(&self) -> String {
+        self.signing_public
+            .map(|k| hex::encode(k.to_bytes()))
+            .unwrap_or_default()
+    }
 }
 
 pub fn fingerprint_of(pubkey: &PublicKey) -> String {
     use sha2::Digest;
     let hash = Sha256::digest(pubkey.as_bytes());
     hex::encode(&hash[..4])
+}
+
+pub fn verify_signature(data: &[u8], sig_hex: &str, pubkey_hex: &str) -> Result<bool> {
+    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    let sig_bytes = hex::decode(sig_hex)?;
+    let sig = Signature::from_slice(&sig_bytes).map_err(|_| anyhow!("invalid signature"))?;
+    let pk_bytes: [u8; 32] = hex::decode(pubkey_hex)?
+        .try_into()
+        .map_err(|_| anyhow!("invalid pubkey"))?;
+    let pk = VerifyingKey::from_bytes(&pk_bytes).map_err(|_| anyhow!("invalid verifying key"))?;
+    Ok(pk.verify(data, &sig).is_ok())
 }
 
 pub fn generate_channel_key() -> [u8; 32] {

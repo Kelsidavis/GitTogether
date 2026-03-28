@@ -1,9 +1,10 @@
 use anyhow::{bail, Context, Result};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use x25519_dalek::PublicKey;
 
 use crate::crypto::{self, Identity};
-use crate::model::{ChannelMeta, Message, ServerMeta};
+use crate::model::{ChannelMeta, DeleteEvent, EditEvent, Message, ServerMeta};
 
 fn parse_github_owner_repo(url: &str) -> Option<String> {
     // Handle SSH: git@github.com:Owner/Repo.git
@@ -81,11 +82,17 @@ impl Repo {
         };
         std::fs::write(gc.join("server.json"), serde_json::to_string_pretty(&meta)?)?;
 
-        // Our public key
+        // Our public key (X25519 + Ed25519 signing key)
         let fp = identity.fingerprint();
+        let signing_hex = identity.signing_public_hex();
+        let pub_content = if signing_hex.is_empty() {
+            identity.public_key_hex()
+        } else {
+            format!("{}\n{}", identity.public_key_hex(), signing_hex)
+        };
         std::fs::write(
             gc.join(format!("keys/members/{}.pub", fp)),
-            identity.public_key_hex(),
+            pub_content,
         )?;
 
         // Create #general
@@ -141,6 +148,8 @@ impl Repo {
     }
 
     /// Read all member public keys from .gittogether/keys/members/*.pub
+    /// The .pub file may have two lines: first is X25519, second is Ed25519 signing key.
+    /// This method returns only the X25519 key (first line).
     pub fn list_member_pubkeys(&self) -> Result<Vec<(String, PublicKey)>> {
         let dir = self.path.join(".gittogether/keys/members");
         let mut members = Vec::new();
@@ -158,8 +167,10 @@ impl Repo {
                     .and_then(|s| s.to_str())
                     .unwrap_or("")
                     .to_string();
-                let hex_str = std::fs::read_to_string(&path)?;
-                match Identity::public_key_from_hex(&hex_str) {
+                let content = std::fs::read_to_string(&path)?;
+                // First line is the X25519 public key
+                let x25519_hex = content.lines().next().unwrap_or("").trim();
+                match Identity::public_key_from_hex(x25519_hex) {
                     Ok(pk) => members.push((fp, pk)),
                     Err(e) => eprintln!("warning: bad pubkey {}: {}", path.display(), e),
                 }
@@ -167,6 +178,36 @@ impl Repo {
         }
 
         Ok(members)
+    }
+
+    /// Load Ed25519 signing public keys from .gittogether/keys/members/*.pub
+    /// Returns fingerprint -> ed25519_pubkey_hex for members that have a signing key.
+    pub fn load_signing_keys(&self) -> Result<HashMap<String, String>> {
+        let dir = self.path.join(".gittogether/keys/members");
+        let mut keys = HashMap::new();
+
+        if !dir.exists() {
+            return Ok(keys);
+        }
+
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("pub") {
+                let fp = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                let content = std::fs::read_to_string(&path)?;
+                let lines: Vec<&str> = content.lines().collect();
+                if lines.len() >= 2 {
+                    keys.insert(fp, lines[1].trim().to_string());
+                }
+            }
+        }
+
+        Ok(keys)
     }
 
     /// Decrypt the channel key using our identity.
@@ -247,6 +288,47 @@ impl Repo {
         Ok(files)
     }
 
+    /// List all .edit.enc files in a channel, sorted by filename.
+    pub fn list_edit_files(&self, channel: &str) -> Result<Vec<PathBuf>> {
+        self.list_event_files_by_ext(channel, ".edit.enc")
+    }
+
+    /// List all .del.enc files in a channel, sorted by filename.
+    pub fn list_delete_files(&self, channel: &str) -> Result<Vec<PathBuf>> {
+        self.list_event_files_by_ext(channel, ".del.enc")
+    }
+
+    fn list_event_files_by_ext(&self, channel: &str, ext: &str) -> Result<Vec<PathBuf>> {
+        let msgs_dir = self.path.join("channels").join(channel).join("messages");
+        let mut files = Vec::new();
+
+        if !msgs_dir.exists() {
+            return Ok(files);
+        }
+
+        let mut date_dirs: Vec<_> = std::fs::read_dir(&msgs_dir)?
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+            .collect();
+        date_dirs.sort_by_key(|e| e.file_name());
+
+        for date_entry in date_dirs {
+            let mut event_files: Vec<PathBuf> = std::fs::read_dir(date_entry.path())?
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.to_str()
+                        .map(|s| s.ends_with(ext))
+                        .unwrap_or(false)
+                })
+                .collect();
+            event_files.sort();
+            files.extend(event_files);
+        }
+
+        Ok(files)
+    }
+
     /// Load channel metadata from meta.json.
     pub fn load_channel_meta(&self, channel: &str) -> Result<ChannelMeta> {
         let meta_path = self.path.join("channels").join(channel).join("meta.json");
@@ -287,7 +369,8 @@ impl Repo {
                 .and_then(|m| m.default_ttl),
         };
 
-        let msg = Message {
+        // Create message without signature first, serialize, sign, then add sig
+        let mut msg = Message {
             v: 1,
             id: format!("msg_{}", ts),
             author: fp.clone(),
@@ -295,8 +378,15 @@ impl Repo {
             content: content.to_string(),
             reply_to: None,
             ttl: effective_ttl,
+            sig: None,
         };
 
+        // Sign the JSON bytes (without sig field)
+        let json_for_signing = serde_json::to_vec(&msg)?;
+        let sig_hex = identity.sign(&json_for_signing)?;
+        msg.sig = Some(sig_hex);
+
+        // Re-serialize with sig included, then encrypt
         let json = serde_json::to_vec(&msg)?;
         let encrypted = crypto::encrypt_message(&json, channel_key)?;
 
@@ -322,6 +412,130 @@ impl Repo {
         Ok(file_path)
     }
 
+    /// Write an edit event for an existing message. Only the original author can edit.
+    pub fn edit_message(
+        &self,
+        channel: &str,
+        msg_id: &str,
+        new_content: &str,
+        identity: &Identity,
+        channel_key: &[u8; 32],
+    ) -> Result<PathBuf> {
+        // Verify the caller is the original author
+        let original = self.find_message_by_id(channel, msg_id, channel_key)?;
+        let fp = identity.fingerprint();
+        if original.author != fp {
+            bail!("only the original author can edit a message");
+        }
+
+        let now = chrono::Utc::now();
+        let ts = now.timestamp_millis();
+        let nonce = crypto::random_nonce_hex(2);
+
+        let event = EditEvent {
+            v: 1,
+            target: msg_id.to_string(),
+            author: fp.clone(),
+            ts,
+            new_content: new_content.to_string(),
+        };
+
+        let json = serde_json::to_vec(&event)?;
+        let encrypted = crypto::encrypt_message(&json, channel_key)?;
+
+        let date_str = now.format("%Y-%m-%d").to_string();
+        let date_dir = self
+            .path
+            .join("channels")
+            .join(channel)
+            .join("messages")
+            .join(&date_str);
+        std::fs::create_dir_all(&date_dir)?;
+
+        let filename = format!("{}-{}-{}.edit.enc", ts, fp, nonce);
+        let file_path = date_dir.join(&filename);
+        std::fs::write(&file_path, encrypted)?;
+
+        Ok(file_path)
+    }
+
+    /// Write a delete tombstone for an existing message.
+    /// The original author or the admin (first member alphabetically) can delete.
+    pub fn delete_message(
+        &self,
+        channel: &str,
+        msg_id: &str,
+        identity: &Identity,
+        channel_key: &[u8; 32],
+    ) -> Result<PathBuf> {
+        // Verify the caller is the original author or admin
+        let original = self.find_message_by_id(channel, msg_id, channel_key)?;
+        let fp = identity.fingerprint();
+        let is_author = original.author == fp;
+        let is_admin = self.is_admin(&fp)?;
+        if !is_author && !is_admin {
+            bail!("only the original author or an admin can delete a message");
+        }
+
+        let now = chrono::Utc::now();
+        let ts = now.timestamp_millis();
+        let nonce = crypto::random_nonce_hex(2);
+
+        let event = DeleteEvent {
+            v: 1,
+            target: msg_id.to_string(),
+            author: fp.clone(),
+            ts,
+        };
+
+        let json = serde_json::to_vec(&event)?;
+        let encrypted = crypto::encrypt_message(&json, channel_key)?;
+
+        let date_str = now.format("%Y-%m-%d").to_string();
+        let date_dir = self
+            .path
+            .join("channels")
+            .join(channel)
+            .join("messages")
+            .join(&date_str);
+        std::fs::create_dir_all(&date_dir)?;
+
+        let filename = format!("{}-{}-{}.del.enc", ts, fp, nonce);
+        let file_path = date_dir.join(&filename);
+        std::fs::write(&file_path, encrypted)?;
+
+        Ok(file_path)
+    }
+
+    /// Find a message by its ID across all date directories.
+    fn find_message_by_id(
+        &self,
+        channel: &str,
+        msg_id: &str,
+        channel_key: &[u8; 32],
+    ) -> Result<Message> {
+        let files = self.list_message_files(channel)?;
+        for path in &files {
+            if let Ok(msg) = self.read_message(path, channel_key) {
+                if msg.id == msg_id {
+                    return Ok(msg);
+                }
+            }
+        }
+        bail!("message {} not found in #{}", msg_id, channel)
+    }
+
+    /// Check if a fingerprint is the admin (first member alphabetically).
+    fn is_admin(&self, fingerprint: &str) -> Result<bool> {
+        let members = self.list_member_pubkeys()?;
+        if members.is_empty() {
+            return Ok(false);
+        }
+        let mut fps: Vec<&str> = members.iter().map(|(fp, _)| fp.as_str()).collect();
+        fps.sort();
+        Ok(fps.first().map(|f| *f == fingerprint).unwrap_or(false))
+    }
+
     /// Delete expired messages from all channels. Returns count of deleted files.
     pub fn cleanup_expired(&self) -> Result<usize> {
         let now_ms = chrono::Utc::now().timestamp_millis();
@@ -341,15 +555,44 @@ impl Repo {
         Ok(deleted)
     }
 
-    /// Decrypt and parse a single message file.
+    /// Decrypt and parse a single message file. Verifies signature if present.
     pub fn read_message(&self, path: &Path, channel_key: &[u8; 32]) -> Result<Message> {
         let encrypted = std::fs::read(path)?;
         let json = crypto::decrypt_message(&encrypted, channel_key)?;
         let msg: Message = serde_json::from_slice(&json)?;
+
+        // Best-effort signature verification
+        if let Some(ref sig_hex) = msg.sig {
+            let signing_keys = self.load_signing_keys().unwrap_or_default();
+            if let Some(pubkey_hex) = signing_keys.get(&msg.author) {
+                // Re-serialize without sig to get the signed payload
+                let mut unsigned = msg.clone();
+                unsigned.sig = None;
+                let json_for_verify = serde_json::to_vec(&unsigned)?;
+                match crypto::verify_signature(&json_for_verify, sig_hex, pubkey_hex) {
+                    Ok(true) => {} // valid signature
+                    Ok(false) => {
+                        eprintln!(
+                            "warning: invalid signature on message {} from {}",
+                            msg.id, msg.author
+                        );
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "warning: could not verify signature on message {} from {}: {}",
+                            msg.id, msg.author, e
+                        );
+                    }
+                }
+            }
+            // If we don't have the signing key for this author, skip verification silently
+        }
+
         Ok(msg)
     }
 
     /// Read the N most recent messages from a channel.
+    /// Applies edit and delete events to reconstruct the current state.
     pub fn read_messages(
         &self,
         channel: &str,
@@ -359,10 +602,51 @@ impl Repo {
         let files = self.list_message_files(channel)?;
         let start = files.len().saturating_sub(limit);
 
+        // Load edits: msg_id -> (timestamp, new_content) keeping only the latest edit
+        let edit_files = self.list_edit_files(channel)?;
+        let mut edits: HashMap<String, (i64, String)> = HashMap::new();
+        for path in &edit_files {
+            if let Ok(data) = std::fs::read(path) {
+                if let Ok(json) = crypto::decrypt_message(&data, channel_key) {
+                    if let Ok(edit) = serde_json::from_slice::<EditEvent>(&json) {
+                        let replace = match edits.get(&edit.target) {
+                            Some((prev_ts, _)) => edit.ts > *prev_ts,
+                            None => true,
+                        };
+                        if replace {
+                            edits.insert(edit.target.clone(), (edit.ts, edit.new_content.clone()));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Load deletes: set of deleted msg_ids
+        let del_files = self.list_delete_files(channel)?;
+        let mut deleted: HashSet<String> = HashSet::new();
+        for path in &del_files {
+            if let Ok(data) = std::fs::read(path) {
+                if let Ok(json) = crypto::decrypt_message(&data, channel_key) {
+                    if let Ok(del) = serde_json::from_slice::<DeleteEvent>(&json) {
+                        deleted.insert(del.target);
+                    }
+                }
+            }
+        }
+
+        // Build messages with edits applied, skipping deleted
         let mut messages = Vec::new();
         for path in &files[start..] {
             match self.read_message(path, channel_key) {
-                Ok(msg) => messages.push(msg),
+                Ok(mut msg) => {
+                    if deleted.contains(&msg.id) {
+                        continue;
+                    }
+                    if let Some((_ts, ref new_content)) = edits.get(&msg.id) {
+                        msg.content = new_content.clone();
+                    }
+                    messages.push(msg);
+                }
                 Err(e) => eprintln!("warning: skipping {}: {}", path.display(), e),
             }
         }
@@ -371,19 +655,34 @@ impl Repo {
     }
 
     /// Add a new member: store their pubkey and encrypt all channel keys for them.
+    /// If `signing_pubkey_hex` is provided, the .pub file will contain both keys.
     pub fn add_member(
         &self,
         member_pubkey: &PublicKey,
         own_identity: &Identity,
     ) -> Result<String> {
+        self.add_member_with_signing(member_pubkey, own_identity, None)
+    }
+
+    /// Add a new member with an optional Ed25519 signing public key.
+    pub fn add_member_with_signing(
+        &self,
+        member_pubkey: &PublicKey,
+        own_identity: &Identity,
+        signing_pubkey_hex: Option<&str>,
+    ) -> Result<String> {
         let fp = crypto::fingerprint_of(member_pubkey);
 
-        // Store public key
+        // Store public key (with optional signing key on second line)
         let members_dir = self.path.join(".gittogether/keys/members");
         std::fs::create_dir_all(&members_dir)?;
+        let pub_content = match signing_pubkey_hex {
+            Some(spk) => format!("{}\n{}", hex::encode(member_pubkey.as_bytes()), spk),
+            None => hex::encode(member_pubkey.as_bytes()),
+        };
         std::fs::write(
             members_dir.join(format!("{}.pub", fp)),
-            hex::encode(member_pubkey.as_bytes()),
+            pub_content,
         )?;
 
         // Encrypt channel keys for new member
@@ -515,9 +814,15 @@ impl Repo {
         let fp = identity.fingerprint();
         let pending_dir = self.path.join(".gittogether/pending");
         std::fs::create_dir_all(&pending_dir)?;
+        let signing_hex = identity.signing_public_hex();
+        let pub_content = if signing_hex.is_empty() {
+            identity.public_key_hex()
+        } else {
+            format!("{}\n{}", identity.public_key_hex(), signing_hex)
+        };
         std::fs::write(
             pending_dir.join(format!("{}.pub", fp)),
-            identity.public_key_hex(),
+            pub_content,
         )?;
 
         // Try to commit and push
@@ -563,11 +868,13 @@ impl Repo {
         let pending_path = self
             .path
             .join(format!(".gittogether/pending/{}.pub", fingerprint));
-        let hex_str = std::fs::read_to_string(&pending_path)
+        let content = std::fs::read_to_string(&pending_path)
             .with_context(|| format!("no pending request for {}", fingerprint))?;
-        let pubkey = Identity::public_key_from_hex(&hex_str)?;
+        let lines: Vec<&str> = content.lines().collect();
+        let pubkey = Identity::public_key_from_hex(lines[0])?;
+        let signing_hex = lines.get(1).map(|s| s.trim().to_string());
 
-        self.add_member(&pubkey, own_identity)?;
+        self.add_member_with_signing(&pubkey, own_identity, signing_hex.as_deref())?;
         std::fs::remove_file(&pending_path)?;
 
         self.commit_and_push(&format!("[gt] member:approve {}", fingerprint))?;
