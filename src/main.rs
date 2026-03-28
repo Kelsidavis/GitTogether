@@ -55,6 +55,9 @@ enum Commands {
         channel: String,
         /// Message text
         message: String,
+        /// Message expires after N days
+        #[arg(long)]
+        ttl: Option<u32>,
     },
 
     /// Read recent messages
@@ -78,6 +81,28 @@ enum Commands {
         pubkey: String,
     },
 
+    /// Remove expired messages
+    Cleanup,
+
+    /// Show or verify an invite PIN for a channel
+    Pin {
+        /// Channel name
+        channel: String,
+        /// Verify a PIN instead of generating one
+        #[arg(long)]
+        verify: Option<String>,
+    },
+
+    /// Remove a member and rotate all channel keys
+    Kick {
+        /// Member fingerprint to remove
+        fingerprint: String,
+    },
+
+    /// Export your identity for backup
+    #[command(name = "export-key")]
+    ExportKey,
+
     /// List server members
     Members,
 }
@@ -86,6 +111,13 @@ enum Commands {
 enum ChannelAction {
     /// Create a new channel
     Create { name: String },
+    /// Set default TTL (days) for a channel. 0 to disable.
+    SetTtl {
+        /// Channel name
+        channel: String,
+        /// TTL in days (0 to disable)
+        days: u32,
+    },
 }
 
 fn main() {
@@ -105,11 +137,16 @@ fn run(cli: Cli) -> Result<()> {
         Some(Commands::Channels) => cmd_channels(),
         Some(Commands::Channel { action }) => match action {
             ChannelAction::Create { name } => cmd_channel_create(&name),
+            ChannelAction::SetTtl { channel, days } => cmd_channel_set_ttl(&channel, days),
         },
-        Some(Commands::Send { channel, message }) => cmd_send(&channel, &message),
+        Some(Commands::Send { channel, message, ttl }) => cmd_send(&channel, &message, ttl),
         Some(Commands::Read { channel, limit }) => cmd_read(&channel, limit),
         Some(Commands::Watch { channel }) => cmd_watch(&channel),
+        Some(Commands::Cleanup) => cmd_cleanup(),
+        Some(Commands::Pin { channel, verify }) => cmd_pin(&channel, verify.as_deref()),
         Some(Commands::Invite { pubkey }) => cmd_invite(&pubkey),
+        Some(Commands::Kick { fingerprint }) => cmd_kick(&fingerprint),
+        Some(Commands::ExportKey) => cmd_export_key(),
         Some(Commands::Members) => cmd_members(),
     }
 }
@@ -229,14 +266,56 @@ fn cmd_channel_create(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn cmd_send(channel: &str, content: &str) -> Result<()> {
+fn cmd_channel_set_ttl(channel: &str, days: u32) -> Result<()> {
+    let repo = repo::Repo::open_cwd()?;
+
+    let mut meta = repo.load_channel_meta(channel)?;
+    meta.default_ttl = if days == 0 { None } else { Some(days) };
+    repo.save_channel_meta(channel, &meta)?;
+
+    repo.commit_and_push(&format!("[gt] channel:set-ttl {} {}d", channel, days))?;
+
+    if days == 0 {
+        println!(
+            "{} disabled default TTL for #{}",
+            "+".green().bold(),
+            channel
+        );
+    } else {
+        println!(
+            "{} set default TTL for #{} to {} day(s)",
+            "+".green().bold(),
+            channel,
+            days
+        );
+    }
+    Ok(())
+}
+
+fn cmd_cleanup() -> Result<()> {
+    let repo = repo::Repo::open_cwd()?;
+    let count = repo.cleanup_expired()?;
+    if count > 0 {
+        repo.commit_and_push(&format!("[gt] cleanup {} expired messages", count))?;
+        println!(
+            "{} cleaned up {} expired message(s)",
+            "+".green().bold(),
+            count
+        );
+    } else {
+        println!("No expired messages.");
+    }
+    Ok(())
+}
+
+fn cmd_send(channel: &str, content: &str, ttl: Option<u32>) -> Result<()> {
     let identity = config::ensure_identity()?;
     let repo = repo::Repo::open_cwd()?;
 
     let _ = repo.pull();
 
     let channel_key = repo.load_channel_key(channel, &identity)?;
-    repo.write_message(channel, content, &identity, &channel_key)?;
+    repo.write_message(channel, content, &identity, &channel_key, ttl)?;
     repo.commit_and_push(&format!("[gt] msg:{} 1", channel))?;
 
     Ok(())
@@ -314,6 +393,35 @@ fn cmd_watch(channel: &str) -> Result<()> {
     }
 }
 
+fn cmd_pin(channel: &str, verify: Option<&str>) -> Result<()> {
+    let identity = config::ensure_identity()?;
+    let repo = repo::Repo::open_cwd()?;
+    let channel_key = repo.load_channel_key(channel, &identity)?;
+
+    match verify {
+        Some(pin) => {
+            if crypto::verify_pin(&channel_key, pin) {
+                println!("{} PIN is valid", "+".green().bold());
+            } else {
+                println!("{} invalid PIN", "x".red().bold());
+                std::process::exit(1);
+            }
+        }
+        None => {
+            let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+            let pin = crypto::derive_pin(&channel_key, &today);
+            println!("{}", "Invite PIN".bold());
+            println!("  channel: #{}", channel);
+            println!("  pin:     {}", pin.cyan());
+            println!("  expires: midnight UTC");
+            println!();
+            println!("Share this PIN with people you want to invite.");
+            println!("They run: gt join <repo-url> --pin {}", pin);
+        }
+    }
+    Ok(())
+}
+
 fn cmd_invite(pubkey_input: &str) -> Result<()> {
     let identity = config::ensure_identity()?;
     let repo = repo::Repo::open_cwd()?;
@@ -341,6 +449,44 @@ fn cmd_invite(pubkey_input: &str) -> Result<()> {
         println!("{} invited member {}", "+".green().bold(), fp.cyan());
         println!("  Remember to add them as a GitHub collaborator too.");
     }
+    Ok(())
+}
+
+fn cmd_kick(fingerprint: &str) -> Result<()> {
+    let identity = config::ensure_identity()?;
+    let repo = repo::Repo::open_cwd()?;
+
+    if fingerprint == identity.fingerprint() {
+        bail!("can't kick yourself");
+    }
+
+    let _ = repo.pull();
+    repo.remove_member(fingerprint, &identity)?;
+    repo.commit_and_push(&format!("[gt] member:remove {} (keys rotated)", fingerprint))?;
+
+    println!(
+        "{} removed {} and rotated all channel keys",
+        "+".green().bold(),
+        fingerprint.cyan()
+    );
+    Ok(())
+}
+
+fn cmd_export_key() -> Result<()> {
+    let identity = config::ensure_identity()?;
+    let export_path = std::env::current_dir()?.join("gittogether-key-backup.txt");
+
+    let secret_hex = std::fs::read_to_string(config::config_dir().join("identity.secret"))?;
+    let backup = format!(
+        "# gittogether identity backup\n# fingerprint: {}\n# KEEP THIS FILE SECRET\nsecret: {}\npublic: {}\n",
+        identity.fingerprint(),
+        secret_hex.trim(),
+        identity.public_key_hex(),
+    );
+
+    std::fs::write(&export_path, &backup)?;
+    println!("{} exported to {}", "+".green().bold(), export_path.display());
+    println!("  Keep this file safe — it can decrypt all your messages.");
     Ok(())
 }
 

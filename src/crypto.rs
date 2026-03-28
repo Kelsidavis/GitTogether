@@ -191,6 +191,33 @@ pub fn decrypt_message(data: &[u8], key: &[u8; 32]) -> Result<Vec<u8>> {
         .map_err(|_| anyhow!("message decrypt failed — wrong key or corrupted data"))
 }
 
+/// Derive a 6-digit PIN from a channel key and date string.
+/// PIN rotates daily. Only holders of the channel key can compute it.
+pub fn derive_pin(channel_key: &[u8; 32], date: &str) -> String {
+    let hk = Hkdf::<Sha256>::new(Some(date.as_bytes()), channel_key);
+    let mut pin_bytes = [0u8; 3];
+    hk.expand(b"gittogether-pin-v1", &mut pin_bytes)
+        .expect("hkdf expand failed");
+
+    // Convert 3 bytes to a 6-digit number
+    let num = (pin_bytes[0] as u32) << 16
+            | (pin_bytes[1] as u32) << 8
+            | (pin_bytes[2] as u32);
+    let pin = num % 1_000_000;
+    format!("{:06}", pin)
+}
+
+/// Verify a PIN against a channel key. Checks today and yesterday
+/// (to handle timezone edge cases).
+pub fn verify_pin(channel_key: &[u8; 32], pin: &str) -> bool {
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let yesterday = (chrono::Utc::now() - chrono::Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string();
+
+    derive_pin(channel_key, &today) == pin || derive_pin(channel_key, &yesterday) == pin
+}
+
 pub fn random_nonce_hex(num_bytes: usize) -> String {
     let mut buf = vec![0u8; num_bytes];
     OsRng.fill_bytes(&mut buf);

@@ -9,6 +9,8 @@ pub struct Message {
     pub content: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ttl: Option<u32>, // days until expiration, None = never expires
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -24,4 +26,6 @@ pub struct ChannelMeta {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
     pub created: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_ttl: Option<u32>, // default TTL for messages in this channel
 }

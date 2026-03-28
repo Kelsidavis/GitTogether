@@ -63,6 +63,7 @@ struct SendReq {
     path: String,
     channel: String,
     content: String,
+    ttl: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -104,6 +105,12 @@ struct ApproveReq {
     fingerprint: String,
 }
 
+#[derive(Deserialize)]
+struct KickReq {
+    path: String,
+    fingerprint: String,
+}
+
 // ── New response types ──────────────────────────────────────────────────────
 
 #[derive(Serialize)]
@@ -115,6 +122,7 @@ struct GitInfoResp {
 #[derive(Serialize)]
 struct MemberView {
     fingerprint: String,
+    github: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -240,6 +248,17 @@ fn route(req: &mut tiny_http::Request, method: &Method, url: &str, wd: &Path) ->
             let b: ApproveReq = body_json(req)?;
             json(&h_approve(Path::new(&b.path), &b.fingerprint)?)
         }
+        (Method::Post, "/api/server/kick") => {
+            let b: KickReq = body_json(req)?;
+            json(&h_kick(Path::new(&b.path), &b.fingerprint)?)
+        }
+
+        (Method::Get, "/api/server/pin") => {
+            let q = qs(url);
+            let p = q.get("path").ok_or_else(|| anyhow::anyhow!("missing path"))?;
+            let ch = q.get("channel").ok_or_else(|| anyhow::anyhow!("missing channel"))?;
+            json(&h_pin(Path::new(p), ch)?)
+        }
 
         _ => Ok(Response::from_string("not found").with_status_code(404)),
     }
@@ -351,7 +370,7 @@ fn h_send(req: &SendReq) -> Result<serde_json::Value> {
     let r = repo::Repo::open(Path::new(&req.path))?;
     let _ = r.pull();
     let key = r.load_channel_key(&req.channel, &identity)?;
-    r.write_message(&req.channel, &req.content, &identity, &key)?;
+    r.write_message(&req.channel, &req.content, &identity, &key, req.ttl)?;
     r.commit_and_push(&format!("[gt] msg:{} 1", req.channel))?;
     Ok(serde_json::json!({"ok": true}))
 }
@@ -395,11 +414,20 @@ fn h_publish(path: &Path) -> Result<PublishResp> {
 fn h_members(path: &Path) -> Result<MembersResp> {
     let r = repo::Repo::open(path)?;
     let members = r.list_member_pubkeys()?;
+    let meta_dir = r.path.join(".gittogether/members");
     Ok(MembersResp {
         members: members
             .iter()
-            .map(|(fp, _)| MemberView {
-                fingerprint: fp.clone(),
+            .map(|(fp, _)| {
+                let github = std::fs::read_to_string(
+                    meta_dir.join(format!("{}.github", fp)),
+                )
+                .ok()
+                .map(|s| s.trim().to_string());
+                MemberView {
+                    fingerprint: fp.clone(),
+                    github,
+                }
             })
             .collect(),
     })
@@ -448,10 +476,30 @@ fn h_pending(path: &Path) -> Result<PendingResp> {
     })
 }
 
+fn h_pin(path: &Path, channel: &str) -> Result<serde_json::Value> {
+    let identity = config::ensure_identity()?;
+    let r = repo::Repo::open(path)?;
+    let key = r.load_channel_key(channel, &identity)?;
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let pin = crypto::derive_pin(&key, &today);
+    Ok(serde_json::json!({"pin": pin, "channel": channel, "expires": "midnight UTC"}))
+}
+
 fn h_approve(path: &Path, fingerprint: &str) -> Result<serde_json::Value> {
     let identity = config::ensure_identity()?;
     let r = repo::Repo::open(path)?;
     r.approve_pending(fingerprint, &identity)?;
+    Ok(serde_json::json!({"ok": true}))
+}
+
+fn h_kick(path: &Path, fingerprint: &str) -> Result<serde_json::Value> {
+    let identity = config::ensure_identity()?;
+    if fingerprint == identity.fingerprint() {
+        anyhow::bail!("can't kick yourself");
+    }
+    let r = repo::Repo::open(path)?;
+    r.remove_member(fingerprint, &identity)?;
+    r.commit_and_push(&format!("[gt] member:remove {} (keys rotated)", fingerprint))?;
     Ok(serde_json::json!({"ok": true}))
 }
 

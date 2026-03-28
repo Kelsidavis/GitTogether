@@ -234,6 +234,14 @@ input::placeholder{color:var(--mu)}
     <button class="btn btn-o btn-sm" onclick="copy(document.getElementById('d-clone-url'))">Copy</button>
   </div>
 
+  <h3>Invite PIN</h3>
+  <p class="sm mu mb">Share this daily PIN with people you want to invite. It proves you're a member.</p>
+  <div style="display:flex;align-items:center;gap:12px">
+    <span id="d-pin" style="font:bold 24px var(--mono);color:var(--ac);letter-spacing:4px">------</span>
+    <button class="btn btn-o btn-sm" onclick="copyPin()">Copy</button>
+  </div>
+  <p class="sm mu mt">Rotates daily at midnight UTC</p>
+
   <h3>Invite by GitHub Username</h3>
   <p class="sm mu mb">Invite someone using their GitHub username. We'll fetch their SSH key automatically.</p>
   <div style="display:flex;gap:8px">
@@ -533,8 +541,30 @@ async function openInviteDrawer() {
     $('d-clone-url').value = '(no remote set)';
   }
 
+  // PIN
+  loadPin();
+
   // Members + pending
   loadMembers();
+}
+
+async function loadPin() {
+  try {
+    const d = await api('GET', `/api/server/pin?path=${encodeURIComponent(S.cur)}&channel=${encodeURIComponent(S.ch)}`);
+    $('d-pin').textContent = d.pin;
+  } catch (e) {
+    $('d-pin').textContent = '------';
+  }
+}
+
+function copyPin() {
+  const pin = $('d-pin').textContent;
+  if (!pin || pin === '------') return;
+  navigator.clipboard.writeText(pin);
+  const el = $('d-pin');
+  const prev = el.textContent;
+  el.textContent = 'Copied!';
+  setTimeout(() => el.textContent = prev, 1000);
 }
 
 function closeInviteDrawer() {

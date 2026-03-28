@@ -1,0 +1,38 @@
+name: Cleanup expired messages
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Remove expired messages
+        id: cleanup
+        run: |
+          NOW_MS=$(( $(date +%s) * 1000 ))
+          DELETED=0
+
+          for f in $(find channels/*/messages -name '*-exp*.msg.enc' 2>/dev/null); do
+            EXP=$(echo "$f" | grep -oP 'exp\K[0-9]+')
+            if [ -n "$EXP" ] && [ "$EXP" -le "$NOW_MS" ]; then
+              rm "$f"
+              DELETED=$((DELETED + 1))
+            fi
+          done
+
+          echo "Deleted $DELETED expired message(s)"
+          echo "deleted=$DELETED" >> "$GITHUB_OUTPUT"
+
+      - name: Commit changes
+        if: steps.cleanup.outputs.deleted != '0'
+        run: |
+          git config user.name "gittogether-bot"
+          git config user.email "noreply@gittogether"
+          git add -A
+          git commit -m "[gt] cleanup ${{ steps.cleanup.outputs.deleted }} expired messages"
+          git push

@@ -21,6 +21,23 @@ pub struct Repo {
     pub path: PathBuf,
 }
 
+/// Validate a name (server name, channel name) to prevent path traversal.
+fn validate_name(name: &str) -> Result<()> {
+    if name.is_empty() {
+        bail!("name cannot be empty");
+    }
+    if name.contains('/') || name.contains('\\') || name.contains("..") || name.starts_with('.') {
+        bail!("invalid name '{}' — must not contain /, \\, .., or start with .", name);
+    }
+    if name.len() > 64 {
+        bail!("name too long (max 64 chars)");
+    }
+    if !name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+        bail!("name '{}' contains invalid characters — use a-z, 0-9, -, _ only", name);
+    }
+    Ok(())
+}
+
 impl Repo {
     pub fn open(path: &Path) -> Result<Self> {
         if !path.join(".gittogether").exists() {
@@ -46,6 +63,7 @@ impl Repo {
 
     /// Initialize a new server: git init + directory structure + #general channel.
     pub fn init(path: &Path, name: &str, identity: &Identity) -> Result<Self> {
+        validate_name(name)?;
         std::fs::create_dir_all(path)?;
 
         git_at(path, &["init", "-b", "main"])?;
@@ -85,6 +103,7 @@ impl Repo {
 
     /// Create a new channel with a fresh symmetric key.
     pub fn create_channel(&self, name: &str, identity: &Identity) -> Result<()> {
+        validate_name(name)?;
         let channel_dir = self.path.join("channels").join(name);
         std::fs::create_dir_all(channel_dir.join("messages"))?;
 
@@ -92,6 +111,7 @@ impl Repo {
             name: name.to_string(),
             topic: None,
             created: chrono::Utc::now().to_rfc3339(),
+            default_ttl: None,
         };
         std::fs::write(
             channel_dir.join("meta.json"),
@@ -227,18 +247,45 @@ impl Repo {
         Ok(files)
     }
 
+    /// Load channel metadata from meta.json.
+    pub fn load_channel_meta(&self, channel: &str) -> Result<ChannelMeta> {
+        let meta_path = self.path.join("channels").join(channel).join("meta.json");
+        let data = std::fs::read_to_string(&meta_path)
+            .with_context(|| format!("failed to read meta.json for #{}", channel))?;
+        let meta: ChannelMeta = serde_json::from_str(&data)?;
+        Ok(meta)
+    }
+
+    /// Save channel metadata to meta.json.
+    pub fn save_channel_meta(&self, channel: &str, meta: &ChannelMeta) -> Result<()> {
+        let meta_path = self.path.join("channels").join(channel).join("meta.json");
+        std::fs::write(&meta_path, serde_json::to_string_pretty(meta)?)?;
+        Ok(())
+    }
+
     /// Encrypt and write a message to the channel. Returns the file path.
+    /// If `ttl` is None, falls back to the channel's default_ttl from meta.json.
     pub fn write_message(
         &self,
         channel: &str,
         content: &str,
         identity: &Identity,
         channel_key: &[u8; 32],
+        ttl: Option<u32>,
     ) -> Result<PathBuf> {
         let now = chrono::Utc::now();
         let ts = now.timestamp_millis();
         let fp = identity.fingerprint();
         let nonce = crypto::random_nonce_hex(2);
+
+        // Resolve effective TTL: explicit > channel default > none
+        let effective_ttl = match ttl {
+            Some(t) => Some(t),
+            None => self
+                .load_channel_meta(channel)
+                .ok()
+                .and_then(|m| m.default_ttl),
+        };
 
         let msg = Message {
             v: 1,
@@ -247,6 +294,7 @@ impl Repo {
             ts,
             content: content.to_string(),
             reply_to: None,
+            ttl: effective_ttl,
         };
 
         let json = serde_json::to_vec(&msg)?;
@@ -261,11 +309,36 @@ impl Repo {
             .join(&date_str);
         std::fs::create_dir_all(&date_dir)?;
 
-        let filename = format!("{}-{}-{}.msg.enc", ts, fp, nonce);
+        // Encode expiry timestamp in filename if TTL is set
+        let filename = if let Some(days) = effective_ttl {
+            let expiry_ms = ts + (days as i64) * 86_400_000;
+            format!("{}-{}-{}-exp{}.msg.enc", ts, fp, nonce, expiry_ms)
+        } else {
+            format!("{}-{}-{}.msg.enc", ts, fp, nonce)
+        };
         let file_path = date_dir.join(&filename);
         std::fs::write(&file_path, encrypted)?;
 
         Ok(file_path)
+    }
+
+    /// Delete expired messages from all channels. Returns count of deleted files.
+    pub fn cleanup_expired(&self) -> Result<usize> {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let mut deleted = 0;
+
+        for channel in &self.list_channels()? {
+            let files = self.list_message_files(channel)?;
+            for path in files {
+                if let Some(exp) = extract_expiry(&path) {
+                    if exp <= now_ms {
+                        std::fs::remove_file(&path)?;
+                        deleted += 1;
+                    }
+                }
+            }
+        }
+        Ok(deleted)
     }
 
     /// Decrypt and parse a single message file.
@@ -330,6 +403,50 @@ impl Repo {
         }
 
         Ok(fp)
+    }
+
+    /// Remove a member and rotate all channel keys (forward secrecy on removal).
+    pub fn remove_member(&self, fingerprint: &str, _own_identity: &Identity) -> Result<()> {
+        // Delete their public key
+        let pubkey_path = self
+            .path
+            .join(format!(".gittogether/keys/members/{}.pub", fingerprint));
+        if pubkey_path.exists() {
+            std::fs::remove_file(&pubkey_path)?;
+        }
+
+        // Delete their GitHub metadata if present
+        let github_path = self
+            .path
+            .join(format!(".gittogether/members/{}.github", fingerprint));
+        if github_path.exists() {
+            std::fs::remove_file(&github_path)?;
+        }
+
+        // Rotate every channel key: generate new key, re-encrypt for remaining members
+        let remaining = self.list_member_pubkeys()?;
+        let channels = self.list_channels()?;
+
+        for channel in &channels {
+            let keys_dir = self.path.join(".gittogether/keys/channels").join(channel);
+
+            // Delete the removed member's key file
+            let removed_key = keys_dir.join(format!("{}.key.enc", fingerprint));
+            if removed_key.exists() {
+                std::fs::remove_file(&removed_key)?;
+            }
+
+            // Generate fresh channel key
+            let new_key = crypto::generate_channel_key();
+
+            // Re-encrypt for all remaining members
+            for (fp, pubkey) in &remaining {
+                let sealed = crypto::seal_for_recipient(&new_key, pubkey)?;
+                std::fs::write(keys_dir.join(format!("{}.key.enc", fp)), sealed)?;
+            }
+        }
+
+        Ok(())
     }
 
     /// Add a member by GitHub username: fetch SSH keys, convert, encrypt.
@@ -524,4 +641,15 @@ fn git_at(path: &Path, args: &[&str]) -> Result<String> {
     }
 
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Extract expiry timestamp (milliseconds) from a filename containing `-exp<timestamp>`.
+/// Returns None if the filename has no expiry marker.
+fn extract_expiry(path: &Path) -> Option<i64> {
+    let name = path.file_name()?.to_str()?;
+    let exp_pos = name.find("-exp")?;
+    let after_exp = &name[exp_pos + 4..]; // skip "-exp"
+    // Take digits until we hit a non-digit (e.g. ".msg.enc")
+    let digits: String = after_exp.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<i64>().ok()
 }
