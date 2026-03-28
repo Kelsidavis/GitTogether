@@ -1,0 +1,9 @@
+# Build artifacts
+/target/
+
+# Test servers
+/demo/
+/test-server/
+
+# OS
+.DS_Store
