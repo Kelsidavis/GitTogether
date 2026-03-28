@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>gittogether</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0a0a0a;--s1:#141414;--s2:#1c1c1c;--bd:#272727;--tx:#e0e0e0;--mu:#555;--ac:#4ade80;--acd:#166534;--er:#ef4444;--blue:#60a5fa;--mono:'SF Mono','Fira Code',monospace;--sans:-apple-system,system-ui,sans-serif}
+body{background:var(--bg);color:var(--tx);font:15px/1.5 var(--sans);height:100vh;display:flex;flex-direction:column}
+a{color:var(--ac)}
+header{display:flex;align-items:center;justify-content:space-between;padding:12px 24px;border-bottom:1px solid var(--bd);background:var(--s1);flex-shrink:0}
+.brand{font-weight:700;font-size:17px;letter-spacing:-.4px}
+.brand small{font-weight:400;font-size:12px;color:var(--mu);margin-left:8px}
+.id-chip{font:12px var(--mono);color:var(--ac);background:var(--s2);border:1px solid var(--bd);padding:4px 12px;border-radius:6px;cursor:pointer}
+.id-chip:hover{border-color:var(--ac)}
+main{flex:1;overflow:hidden;display:flex;justify-content:center}
+.center{width:100%;max-width:520px;padding:48px 24px;overflow-y:auto}
+h1{font-size:24px;font-weight:700;margin-bottom:4px}
+h2{font-size:14px;color:var(--mu);font-weight:400;margin-bottom:28px}
+.card{background:var(--s1);border:1px solid var(--bd);border-radius:12px;padding:24px;margin-bottom:16px}
+input[type=text],input[type=password]{width:100%;background:var(--s2);border:1px solid var(--bd);border-radius:8px;padding:10px 14px;color:var(--tx);font:14px var(--sans);outline:none;margin-bottom:12px}
+input:focus{border-color:var(--ac)}
+input::placeholder{color:var(--mu)}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:10px 20px;border:none;border-radius:8px;cursor:pointer;font:500 14px var(--sans);transition:opacity .15s}
+.btn:hover{opacity:.85}.btn:disabled{opacity:.35;cursor:wait}
+.btn-p{background:var(--ac);color:#000}
+.btn-o{background:transparent;border:1px solid var(--bd);color:var(--tx)}
+.btn-o:hover{border-color:var(--ac)}
+.btn-sm{padding:6px 14px;font-size:13px}
+.mu{color:var(--mu)}.sm{font-size:13px}.mono{font-family:var(--mono);font-size:13px}
+.mt{margin-top:14px}.mb{margin-bottom:14px}.hidden{display:none!important}
+.err{color:var(--er);font-size:13px;margin-top:8px}
+.help{font-size:12px;color:var(--mu);margin-top:4px}
+.help a{font-size:12px}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--bd);border-top-color:var(--ac);border-radius:50%;animation:sp .6s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+/* Chat */
+.chat{flex:1;display:flex;flex-direction:column;overflow:hidden;width:100%}
+.chat-top{padding:10px 24px;border-bottom:1px solid var(--bd);background:var(--s1);flex-shrink:0}
+.chat-top-row{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.ch-bar{display:flex;gap:4px;flex-wrap:wrap}
+.ch-tab{padding:3px 12px;border-radius:6px;font-size:13px;cursor:pointer;color:var(--mu);border:1px solid transparent;transition:all .15s}
+.ch-tab:hover{color:var(--tx)}
+.ch-tab.on{color:var(--ac);background:var(--acd)}
+.msgs{flex:1;overflow-y:auto;padding:12px 24px}
+.msg{padding:3px 0;line-height:1.6;display:flex;gap:8px;align-items:baseline}
+.msg .t{color:var(--mu);font:12px var(--mono);flex-shrink:0}
+.msg .a{font:13px var(--mono);flex-shrink:0}
+.msg .a.me{color:var(--ac)}
+.msg .a.other{color:var(--blue)}
+.msg .c{word-break:break-word}
+.empty{color:var(--mu);text-align:center;padding:80px 0}
+.chat-in{display:flex;gap:8px;padding:12px 24px;border-top:1px solid var(--bd);background:var(--s1);flex-shrink:0}
+.chat-in input{flex:1;margin-bottom:0}
+.status{font-size:12px;color:var(--mu);padding:4px 24px;background:var(--s1);border-top:1px solid var(--bd);flex-shrink:0;text-align:center}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">gittogether<small>web</small></div>
+  <div class="id-chip" id="chip" onclick="copyKey()" title="Click to copy your public key"></div>
+</header>
+
+<main>
+  <!-- Connect -->
+  <div class="center" id="v-login">
+    <h1>Connect</h1>
+    <h2>Chat encrypted over git — no install needed</h2>
+
+    <div class="card">
+      <input type="password" id="i-token" placeholder="GitHub personal access token" autocomplete="off">
+      <div class="help mb">Needs repo access. <a href="https://github.com/settings/tokens?type=beta" target="_blank">Create token</a></div>
+
+      <input type="text" id="i-repo" placeholder="owner/repo (e.g. Kelsidavis/my-server)">
+
+      <div class="err hidden" id="e-login"></div>
+      <button class="btn btn-p" id="b-login" onclick="connect()">Connect</button>
+    </div>
+
+    <p class="sm mu">Your identity is generated locally and stored in your browser. Your token is only sent to the GitHub API.</p>
+  </div>
+
+  <!-- Chat -->
+  <div class="chat hidden" id="v-chat">
+    <div class="chat-top">
+      <div class="chat-top-row">
+        <strong id="c-name"></strong>
+        <button class="btn btn-o btn-sm" onclick="disconnect()">Disconnect</button>
+      </div>
+      <div class="ch-bar" id="c-tabs"></div>
+    </div>
+    <div class="msgs" id="c-msgs"></div>
+    <div class="chat-in">
+      <input type="text" id="c-in" placeholder="Type a message..." onkeydown="if(event.key==='Enter')sendMsg()">
+      <button class="btn btn-p" onclick="sendMsg()">Send</button>
+    </div>
+    <div class="status" id="c-status">Connected</div>
+  </div>
+</main>
+
+<script type="module">
+// ── Crypto (noble libraries via CDN) ────────────────────────────────────────
+
+import { xchacha20poly1305 } from 'https://esm.sh/@noble/ciphers@1/chacha';
+import { x25519 } from 'https://esm.sh/@noble/curves@1/ed25519';
+import { hkdf } from 'https://esm.sh/@noble/hashes@1/hkdf';
+import { sha256 } from 'https://esm.sh/@noble/hashes@1/sha256';
+
+function rng(n){ const b=new Uint8Array(n); crypto.getRandomValues(b); return b }
+function toHex(b){ return Array.from(b,x=>x.toString(16).padStart(2,'0')).join('') }
+function fromHex(h){ const b=new Uint8Array(h.length/2); for(let i=0;i<h.length;i+=2) b[i/2]=parseInt(h.substr(i,2),16); return b }
+function u8ToB64(b){ let s=''; for(let i=0;i<b.length;i++) s+=String.fromCharCode(b[i]); return btoa(s) }
+function b64ToU8(s){ const d=atob(s); return Uint8Array.from(d,c=>c.charCodeAt(0)) }
+const enc=s=>new TextEncoder().encode(s);
+const dec=b=>new TextDecoder().decode(b);
+
+const C = {
+  genIdentity(){
+    const secret = rng(32);
+    const pub = x25519.getPublicKey(secret);
+    return { secret, public: pub, fingerprint: toHex(sha256(pub).slice(0,4)) };
+  },
+  fromSecret(s){
+    const pub = x25519.getPublicKey(s);
+    return { secret:s, public:pub, fingerprint: toHex(sha256(pub).slice(0,4)) };
+  },
+  fp(pub){ return toHex(sha256(pub).slice(0,4)) },
+
+  openSealed(sealed, secretKey){
+    if(sealed.length < 72) throw new Error('too short');
+    const ephPub = sealed.slice(0,32);
+    const nonce = sealed.slice(32,56);
+    const ct = sealed.slice(56);
+    const shared = x25519.getSharedSecret(secretKey, ephPub);
+    const derived = hkdf(sha256, shared, undefined, enc('gittogether-v1-seal'), 32);
+    return xchacha20poly1305(derived, nonce).decrypt(ct);
+  },
+
+  sealFor(plaintext, recipientPub){
+    const es = rng(32);
+    const ep = x25519.getPublicKey(es);
+    const shared = x25519.getSharedSecret(es, recipientPub);
+    const derived = hkdf(sha256, shared, undefined, enc('gittogether-v1-seal'), 32);
+    const nonce = rng(24);
+    const ct = xchacha20poly1305(derived, nonce).encrypt(plaintext);
+    const out = new Uint8Array(32+24+ct.length);
+    out.set(ep,0); out.set(nonce,32); out.set(ct,56);
+    return out;
+  },
+
+  encryptMsg(plaintext, key){
+    const nonce = rng(24);
+    const ct = xchacha20poly1305(key, nonce).encrypt(plaintext);
+    const out = new Uint8Array(1+24+ct.length);
+    out[0]=0x01; out.set(nonce,1); out.set(ct,25);
+    return out;
+  },
+
+  decryptMsg(data, key){
+    if(data.length<41) throw new Error('too short');
+    if(data[0]!==0x01) throw new Error('bad version');
+    const nonce = data.slice(1,25);
+    const ct = data.slice(25);
+    return xchacha20poly1305(key, nonce).decrypt(ct);
+  }
+};
+
+// ── GitHub API ──────────────────────────────────────────────────────────────
+
+class GH {
+  constructor(token, owner, repo){
+    this.token=token; this.owner=owner; this.repo=repo;
+    this.base=`https://api.github.com/repos/${owner}/${repo}`;
+  }
+  hdrs(){ return {Authorization:`Bearer ${this.token}`,Accept:'application/vnd.github.v3+json'} }
+
+  async api(path, opts={}){
+    const r=await fetch(this.base+path,{...opts,headers:{...this.hdrs(),...(opts.headers||{})}});
+    if(!r.ok){ const e=await r.json().catch(()=>({})); throw new Error(e.message||`API ${r.status}`) }
+    return r.json();
+  }
+  async readText(p){ const d=await this.api(`/contents/${p}`); return atob(d.content.replace(/\n/g,'')) }
+  async readBin(p){ const d=await this.api(`/contents/${p}`); return b64ToU8(d.content.replace(/\n/g,'')) }
+  async ls(p){ try{ const d=await this.api(`/contents/${p}`); return Array.isArray(d)?d:[] }catch{return[]} }
+  async writeFile(p, bytes, msg){
+    return this.api(`/contents/${p}`,{
+      method:'PUT',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({message:msg, content:u8ToB64(bytes), branch:'main'})
+    });
+  }
+}
+
+// ── State ───────────────────────────────────────────────────────────────────
+
+let S = { id:null, gh:null, channelKeys:{}, ch:'general', poll:null, knownMsgs:new Set() };
+
+// ── Identity (localStorage) ─────────────────────────────────────────────────
+
+function loadId(){
+  const h=localStorage.getItem('gt-secret');
+  if(!h) return null;
+  try{ return C.fromSecret(fromHex(h)) }catch{ return null }
+}
+function saveId(id){ localStorage.setItem('gt-secret', toHex(id.secret)) }
+function ensureId(){
+  let id=loadId();
+  if(!id){ id=C.genIdentity(); saveId(id) }
+  S.id=id;
+  document.getElementById('chip').textContent='\u{1F511} '+id.fingerprint;
+}
+
+// ── Connect ─────────────────────────────────────────────────────────────────
+
+window.connect = async function(){
+  const token=document.getElementById('i-token').value.trim();
+  const repo=document.getElementById('i-repo').value.trim();
+  const err=document.getElementById('e-login');
+  const btn=document.getElementById('b-login');
+  err.classList.add('hidden');
+  if(!token||!repo){ err.textContent='Token and repo required';err.classList.remove('hidden');return }
+
+  const parts=repo.split('/');
+  if(parts.length!==2){ err.textContent='Repo must be owner/repo format';err.classList.remove('hidden');return }
+
+  btn.disabled=true; btn.innerHTML='<span class="spin"></span> Connecting...';
+  try{
+    S.gh=new GH(token, parts[0], parts[1]);
+    // Verify repo
+    const meta=await S.gh.readText('.gittogether/server.json');
+    const server=JSON.parse(meta);
+
+    // Load channel key
+    const channels=await loadChannels();
+    if(channels.length===0) throw new Error('No channels found');
+
+    // Try to decrypt at least one channel key
+    let gotAccess=false;
+    for(const ch of channels){
+      try{
+        const keyPath=`.gittogether/keys/channels/${ch}/${S.id.fingerprint}.key.enc`;
+        const sealed=await S.gh.readBin(keyPath);
+        const keyBytes=C.openSealed(sealed, S.id.secret);
+        S.channelKeys[ch]=keyBytes;
+        gotAccess=true;
+      }catch{}
+    }
+
+    if(!gotAccess) throw new Error(`No access. Ask an admin to invite you.\nYour pubkey: ${toHex(S.id.public)}`);
+
+    S.ch=channels.includes('general')?'general':channels[0];
+    localStorage.setItem('gt-token',token);
+    localStorage.setItem('gt-repo',repo);
+
+    // Show chat
+    document.getElementById('v-login').classList.add('hidden');
+    document.getElementById('v-chat').classList.remove('hidden');
+    document.getElementById('c-name').textContent=server.name;
+    renderTabs(channels);
+    await loadMsgs();
+    startPoll();
+  }catch(e){
+    err.textContent=e.message; err.classList.remove('hidden');
+  }finally{
+    btn.disabled=false; btn.innerHTML='Connect';
+  }
+};
+
+window.disconnect = function(){
+  if(S.poll) clearInterval(S.poll);
+  S.gh=null; S.channelKeys={}; S.knownMsgs=new Set();
+  document.getElementById('v-chat').classList.add('hidden');
+  document.getElementById('v-login').classList.remove('hidden');
+};
+
+// ── Channels ────────────────────────────────────────────────────────────────
+
+async function loadChannels(){
+  const items=await S.gh.ls('channels');
+  return items.filter(i=>i.type==='dir').map(i=>i.name).sort();
+}
+
+function renderTabs(chs){
+  document.getElementById('c-tabs').innerHTML=chs
+    .filter(c=>S.channelKeys[c])
+    .map(c=>`<div class="ch-tab${c===S.ch?' on':''}" onclick="swCh('${esc(c)}')">#${esc(c)}</div>`)
+    .join('');
+}
+
+window.swCh = function(ch){
+  S.ch=ch; S.knownMsgs=new Set();
+  document.querySelectorAll('.ch-tab').forEach(e=>e.classList.toggle('on',e.textContent==='#'+ch));
+  loadMsgs();
+};
+
+// ── Messages ────────────────────────────────────────────────────────────────
+
+async function loadMsgs(){
+  const key=S.channelKeys[S.ch];
+  if(!key) return;
+  const el=document.getElementById('c-msgs');
+  const stat=document.getElementById('c-status');
+
+  try{
+    stat.textContent='Syncing...';
+    // List date directories
+    const dates=await S.gh.ls(`channels/${S.ch}/messages`);
+    const dateDirs=dates.filter(d=>d.type==='dir').map(d=>d.name).sort();
+
+    // Get recent dates (last 3)
+    const recent=dateDirs.slice(-3);
+    let allFiles=[];
+    for(const d of recent){
+      const files=await S.gh.ls(`channels/${S.ch}/messages/${d}`);
+      allFiles.push(...files.filter(f=>f.name.endsWith('.msg.enc')).map(f=>({...f,date:d})));
+    }
+    allFiles.sort((a,b)=>a.name.localeCompare(b.name));
+
+    // Take last 50
+    const tail=allFiles.slice(-50);
+    const msgs=[];
+    for(const f of tail){
+      try{
+        const data=await S.gh.readBin(`channels/${S.ch}/messages/${f.date}/${f.name}`);
+        const plain=C.decryptMsg(data, key);
+        const msg=JSON.parse(dec(plain));
+        msgs.push(msg);
+      }catch(e){ /* skip unreadable */ }
+    }
+
+    if(!msgs.length){ el.innerHTML='<p class="empty">No messages yet. Say something!</p>'; }
+    else{
+      const atBot=el.scrollHeight-el.scrollTop-el.clientHeight<80;
+      el.innerHTML=msgs.map(m=>{
+        const isMe=m.author===S.id.fingerprint;
+        const t=new Date(m.ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+        return `<div class="msg"><span class="t">${esc(t)}</span><span class="a ${isMe?'me':'other'}">${esc(m.author)}${isMe?' (you)':''}</span><span class="c">${esc(m.content)}</span></div>`;
+      }).join('');
+      if(atBot) el.scrollTop=el.scrollHeight;
+    }
+    stat.textContent='Connected';
+  }catch(e){
+    stat.textContent='Error: '+e.message;
+  }
+}
+
+// ── Send ────────────────────────────────────────────────────────────────────
+
+window.sendMsg = async function(){
+  const inp=document.getElementById('c-in');
+  const txt=inp.value.trim(); if(!txt) return;
+  const key=S.channelKeys[S.ch]; if(!key) return;
+
+  inp.value=''; inp.disabled=true;
+  const stat=document.getElementById('c-status');
+
+  try{
+    stat.textContent='Sending...';
+    const now=Date.now();
+    const fp=S.id.fingerprint;
+    const nonce=toHex(rng(2));
+    const msg={v:1, id:'msg_'+now, author:fp, ts:now, content:txt, reply_to:null};
+    const json=enc(JSON.stringify(msg));
+    const encrypted=C.encryptMsg(json, key);
+
+    const d=new Date();
+    const dateStr=d.toISOString().slice(0,10);
+    const path=`channels/${S.ch}/messages/${dateStr}/${now}-${fp}-${nonce}.msg.enc`;
+
+    await S.gh.writeFile(path, encrypted, `[gt] msg:${S.ch} 1`);
+    await loadMsgs();
+    stat.textContent='Connected';
+  }catch(e){
+    inp.value=txt;
+    stat.textContent='Send failed: '+e.message;
+  }finally{
+    inp.disabled=false; inp.focus();
+  }
+};
+
+// ── Poll ────────────────────────────────────────────────────────────────────
+
+function startPoll(){ if(S.poll) clearInterval(S.poll); S.poll=setInterval(loadMsgs, 10000) }
+
+// ── Util ────────────────────────────────────────────────────────────────────
+
+function esc(s){ const d=document.createElement('div'); d.textContent=s; return d.innerHTML }
+
+window.copyKey = function(){
+  if(!S.id) return;
+  navigator.clipboard.writeText(toHex(S.id.public));
+  const c=document.getElementById('chip'); const t=c.textContent;
+  c.textContent='Copied!'; setTimeout(()=>c.textContent=t,1000);
+};
+
+// ── Boot ────────────────────────────────────────────────────────────────────
+
+ensureId();
+
+// Restore saved connection
+const savedToken=localStorage.getItem('gt-token');
+const savedRepo=localStorage.getItem('gt-repo');
+if(savedToken && savedRepo){
+  document.getElementById('i-token').value=savedToken;
+  document.getElementById('i-repo').value=savedRepo;
+}
+
+</script>
+</body>
+</html>

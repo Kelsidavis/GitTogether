@@ -14,20 +14,36 @@ Messages are encrypted with XChaCha20-Poly1305 using per-channel symmetric keys.
 
 ## Install
 
+**One-line install** (macOS / Linux):
+
+```
+curl -fsSL https://raw.githubusercontent.com/Kelsidavis/GitTogether/main/install.sh | sh
+```
+
+**Homebrew**:
+
+```
+brew install --formula Formula/gittogether.rb
+```
+
+**From source** (requires Rust):
+
 ```
 cargo install --path .
 ```
 
-Or build from source:
+**Web client** (no install):
 
-```
-git clone git@github.com:Kelsidavis/GitTogether.git
-cd GitTogether
-cargo build --release
-# binary at target/release/gittogether
-```
+Open [kelsidavis.github.io/GitTogether](https://kelsidavis.github.io/GitTogether) in your browser. Uses WebCrypto + GitHub API — zero server, zero install.
 
 ## Quick start
+
+### Web (no install)
+
+1. Go to the web client
+2. Paste a GitHub personal access token ([create one here](https://github.com/settings/tokens?type=beta) with repo access)
+3. Enter `owner/repo` for the server
+4. Chat
 
 ### GUI
 
@@ -35,17 +51,13 @@ cargo build --release
 gittogether
 ```
 
-Opens a browser-based setup wizard. Create your identity, start or join a server, and chat — all from the UI. Alias `gt=gittogether` for convenience.
+Opens a browser-based setup wizard. Alias `gt=gittogether` for convenience.
 
 ### CLI
 
 ```bash
-# Create your identity
-gt identity
-
 # Create a server
-gt init my-server
-cd my-server
+gt init my-server && cd my-server
 
 # Publish to GitHub
 gh repo create my-server --public --source=. --push
@@ -53,15 +65,16 @@ gh repo create my-server --public --source=. --push
 # Send messages
 gt send general "hello world"
 gt read general
-
-# Watch for new messages (polls every 3s)
 gt watch general
 
 # Create channels
 gt channel create dev
 
-# Invite someone (they give you their public key)
-gt invite <their-hex-pubkey>
+# Invite by GitHub username (fetches their SSH key automatically)
+gt invite @someuser
+
+# Or invite by public key
+gt invite <hex-pubkey>
 
 # List members
 gt members
@@ -75,7 +88,17 @@ cd their-server
 gt read general
 ```
 
-If you don't have access yet, share your public key (`gt identity`) with an admin so they can run `gt invite <your-pubkey>`.
+If you don't have access, `gt clone` auto-submits a join request. An admin approves you from the GUI.
+
+## Push notifications
+
+Get notified on your phone when new messages arrive using [ntfy.sh](https://ntfy.sh) (free):
+
+1. Subscribe to a topic in the ntfy app
+2. Add `NTFY_TOPIC` as a GitHub Actions secret in your server repo
+3. The included Action sends notifications on new messages (channel name only — content stays encrypted)
+
+See [docs/notifications.md](docs/notifications.md) for details.
 
 ## Architecture
 
@@ -86,11 +109,15 @@ If you don't have access yet, share your public key (`gt identity`) with an admi
     members/<fingerprint>.pub     # member X25519 public keys
     channels/<channel>/
       <fingerprint>.key.enc       # per-member sealed channel key
+  pending/                        # self-service join requests
+    <fingerprint>.pub
+  members/
+    <fingerprint>.github          # GitHub username mapping
 
 channels/<channel>/
   meta.json                       # channel name, topic
   messages/<YYYY-MM-DD>/
-    <timestamp>-<fingerprint>-<nonce>.msg.enc   # encrypted messages
+    <timestamp>-<fingerprint>-<nonce>.msg.enc
 ```
 
 ### Crypto
@@ -108,11 +135,15 @@ Each sealed key: `[32B ephemeral pubkey][24B nonce][ciphertext + 16B tag]`
 
 ### Conflict-free writes
 
-Every message is a new file with a unique name (`<timestamp>-<fingerprint>-<nonce>`). No file is ever modified after creation. This means `git rebase` always succeeds automatically on concurrent pushes — merge conflicts are structurally impossible.
+Every message is a new file with a unique name (`<timestamp>-<fingerprint>-<nonce>`). No file is ever modified after creation. Git rebase always succeeds automatically — merge conflicts are structurally impossible.
+
+### Invite flow
+
+`gt invite @username` fetches their Ed25519 SSH key from GitHub, converts it to X25519 via the birational map, encrypts channel keys, and adds them as a collaborator — one command.
 
 ### Git host portability
 
-The protocol uses git operations, not GitHub APIs. Works with GitHub, GitLab, Gitea, Codeberg, or any bare git server.
+The protocol uses git operations, not GitHub APIs. Works with GitHub, GitLab, Gitea, Codeberg, or any bare git server. The web client uses the GitHub API but the CLI works with any host.
 
 ## Commands
 
@@ -121,18 +152,19 @@ The protocol uses git operations, not GitHub APIs. Works with GitHub, GitLab, Gi
 | `gt` / `gt setup` | Launch browser GUI |
 | `gt identity` | Show or create your keypair |
 | `gt init <name>` | Create a new server |
-| `gt clone <url>` | Join a server |
+| `gt clone <url>` | Join a server (auto-submits join request) |
 | `gt channels` | List channels |
 | `gt channel create <name>` | Create a channel |
 | `gt send <ch> "msg"` | Send a message |
 | `gt read <ch> [-n N]` | Read messages |
 | `gt watch <ch>` | Live tail |
-| `gt invite <pubkey>` | Invite a member |
+| `gt invite @user` | Invite by GitHub username |
+| `gt invite <pubkey>` | Invite by hex public key |
 | `gt members` | List members |
 
 ## What GitHub sees
 
-GitHub stores the repo and can see: file names (which contain timestamps and fingerprints), file sizes, push timing, and collaborator list. It **cannot** see message content, channel keys, or anything encrypted. The threat model accepts metadata leakage in exchange for zero infrastructure.
+GitHub stores the repo and can see: file names (timestamps + fingerprints), file sizes, push timing, and collaborator list. It **cannot** see message content, channel keys, or anything encrypted. The threat model accepts metadata leakage in exchange for zero infrastructure.
 
 ## License
 
