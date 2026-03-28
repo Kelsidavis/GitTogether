@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tiny_http::{Header, Method, Response, Server};
 
-use crate::{config, repo};
+use crate::{config, crypto, repo};
 
 const APP_HTML: &str = include_str!("app.html");
 
@@ -63,6 +63,46 @@ struct SendReq {
     path: String,
     channel: String,
     content: String,
+}
+
+#[derive(Deserialize)]
+struct PublishReq {
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct InviteReq {
+    path: String,
+    pubkey: String,
+}
+
+#[derive(Deserialize)]
+struct CreateChReq {
+    path: String,
+    name: String,
+}
+
+// ── New response types ──────────────────────────────────────────────────────
+
+#[derive(Serialize)]
+struct GitInfoResp {
+    remote_url: Option<String>,
+    gh_available: bool,
+}
+
+#[derive(Serialize)]
+struct MemberView {
+    fingerprint: String,
+}
+
+#[derive(Serialize)]
+struct MembersResp {
+    members: Vec<MemberView>,
+}
+
+#[derive(Serialize)]
+struct PublishResp {
+    url: String,
 }
 
 // ── Server ───────────────────────────────────────────────────────────────────
@@ -139,6 +179,29 @@ fn route(req: &mut tiny_http::Request, method: &Method, url: &str, wd: &Path) ->
             let ch = q.get("channel").ok_or_else(|| anyhow::anyhow!("missing channel"))?;
             let n: usize = q.get("limit").and_then(|s| s.parse().ok()).unwrap_or(50);
             json(&h_messages(Path::new(p), ch, n)?)
+        }
+
+        (Method::Get, "/api/server/git-info") => {
+            let q = qs(url);
+            let p = q.get("path").ok_or_else(|| anyhow::anyhow!("missing path"))?;
+            json(&h_git_info(Path::new(p))?)
+        }
+        (Method::Post, "/api/server/publish") => {
+            let b: PublishReq = body_json(req)?;
+            json(&h_publish(Path::new(&b.path))?)
+        }
+        (Method::Get, "/api/server/members") => {
+            let q = qs(url);
+            let p = q.get("path").ok_or_else(|| anyhow::anyhow!("missing path"))?;
+            json(&h_members(Path::new(p))?)
+        }
+        (Method::Post, "/api/server/invite") => {
+            let b: InviteReq = body_json(req)?;
+            json(&h_invite(Path::new(&b.path), &b.pubkey)?)
+        }
+        (Method::Post, "/api/server/create-channel") => {
+            let b: CreateChReq = body_json(req)?;
+            json(&h_create_channel(Path::new(&b.path), &b.name)?)
         }
 
         _ => Ok(Response::from_string("not found").with_status_code(404)),
@@ -253,6 +316,77 @@ fn h_send(req: &SendReq) -> Result<serde_json::Value> {
     let key = r.load_channel_key(&req.channel, &identity)?;
     r.write_message(&req.channel, &req.content, &identity, &key)?;
     r.commit_and_push(&format!("[gt] msg:{} 1", req.channel))?;
+    Ok(serde_json::json!({"ok": true}))
+}
+
+fn h_git_info(path: &Path) -> Result<GitInfoResp> {
+    let r = repo::Repo::open(path)?;
+    let remote_url = r.git(&["remote", "get-url", "origin"]).ok();
+    let gh_available = std::process::Command::new("gh")
+        .arg("--version")
+        .output()
+        .is_ok();
+    Ok(GitInfoResp {
+        remote_url,
+        gh_available,
+    })
+}
+
+fn h_publish(path: &Path) -> Result<PublishResp> {
+    let r = repo::Repo::open(path)?;
+    let name = r.server_name()?;
+
+    let out = std::process::Command::new("gh")
+        .args(["repo", "create", &name, "--public", "--source=.", "--push"])
+        .current_dir(path)
+        .output()
+        .map_err(|e| anyhow::anyhow!("failed to run gh: {}", e))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        anyhow::bail!("gh repo create failed: {}", stderr.trim());
+    }
+
+    // After publish, get the remote URL
+    let url = r
+        .git(&["remote", "get-url", "origin"])
+        .unwrap_or_else(|_| String::from_utf8_lossy(&out.stdout).trim().to_string());
+
+    Ok(PublishResp { url })
+}
+
+fn h_members(path: &Path) -> Result<MembersResp> {
+    let r = repo::Repo::open(path)?;
+    let members = r.list_member_pubkeys()?;
+    Ok(MembersResp {
+        members: members
+            .iter()
+            .map(|(fp, _)| MemberView {
+                fingerprint: fp.clone(),
+            })
+            .collect(),
+    })
+}
+
+fn h_invite(path: &Path, pubkey_hex: &str) -> Result<serde_json::Value> {
+    let identity = config::ensure_identity()?;
+    let r = repo::Repo::open(path)?;
+    let pubkey = crypto::Identity::public_key_from_hex(pubkey_hex)?;
+    let fp = r.add_member(&pubkey, &identity)?;
+    r.commit_and_push(&format!("[gt] member:add {}", fp))?;
+    Ok(serde_json::json!({"ok": true, "fingerprint": fp}))
+}
+
+fn h_create_channel(path: &Path, name: &str) -> Result<serde_json::Value> {
+    let identity = config::ensure_identity()?;
+    let r = repo::Repo::open(path)?;
+
+    if r.path.join("channels").join(name).exists() {
+        anyhow::bail!("channel #{} already exists", name);
+    }
+
+    r.create_channel(name, &identity)?;
+    r.commit_and_push(&format!("[gt] channel:create {}", name))?;
     Ok(serde_json::json!({"ok": true}))
 }
 

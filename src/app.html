@@ -9,288 +9,633 @@
 :root{
   --bg:#0a0a0a;--s1:#141414;--s2:#1c1c1c;--bd:#272727;
   --tx:#e0e0e0;--mu:#555;--ac:#4ade80;--acd:#166534;--er:#ef4444;
+  --blue:#60a5fa;
   --mono:'SF Mono','Fira Code','Cascadia Code',monospace;
   --sans:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
 }
-body{background:var(--bg);color:var(--tx);font:15px/1.55 var(--sans);min-height:100vh;display:flex;justify-content:center;padding:40px 20px}
-#app{width:100%;max-width:560px}
-h1{font-size:28px;font-weight:700;letter-spacing:-0.5px}
-h2{font-size:16px;font-weight:400;color:var(--mu);margin:4px 0 24px}
+body{background:var(--bg);color:var(--tx);font:15px/1.55 var(--sans);min-height:100vh;display:flex;flex-direction:column}
+a{color:var(--ac);text-decoration:none}
+a:hover{text-decoration:underline}
+
+/* Header */
+.header{display:flex;align-items:center;justify-content:space-between;padding:12px 24px;border-bottom:1px solid var(--bd);background:var(--s1);flex-shrink:0}
+.brand{font-size:18px;font-weight:700;letter-spacing:-0.5px;color:var(--tx)}
+.id-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:6px;background:var(--s2);border:1px solid var(--bd);cursor:pointer;transition:border-color .15s;font:13px var(--mono);color:var(--ac)}
+.id-chip:hover{border-color:var(--ac)}
+.id-chip .dot{width:6px;height:6px;border-radius:50%;background:var(--ac);flex-shrink:0}
+
+/* Layout */
+.main{flex:1;display:flex;overflow:hidden}
+
+/* Home view */
+#v-home{flex:1;overflow-y:auto;padding:40px 24px;display:flex;justify-content:center}
+#v-home .inner{width:100%;max-width:560px}
+#v-home h1{font-size:24px;font-weight:700;letter-spacing:-0.5px;margin-bottom:4px}
+#v-home h2{font-size:14px;font-weight:400;color:var(--mu);margin-bottom:28px}
+
+/* Chat view */
+#v-chat{flex:1;display:none;flex-direction:column;overflow:hidden}
+.chat-top{display:flex;align-items:center;justify-content:space-between;padding:10px 24px;border-bottom:1px solid var(--bd);background:var(--s1);flex-shrink:0;gap:12px;flex-wrap:wrap}
+.chat-top .left{display:flex;align-items:center;gap:12px;flex:1;min-width:0}
+.chat-top .srv-name{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-top .right{display:flex;gap:8px;flex-shrink:0}
+.ch-bar{display:flex;align-items:center;gap:4px;padding:6px 24px;border-bottom:1px solid var(--bd);background:var(--bg);flex-shrink:0;overflow-x:auto}
+.ch-tab{padding:4px 14px;border-radius:6px;font-size:13px;cursor:pointer;background:transparent;border:1px solid transparent;color:var(--mu);transition:all .15s;white-space:nowrap}
+.ch-tab:hover{color:var(--tx);background:var(--s2)}
+.ch-tab.on{border-color:var(--ac);color:var(--ac);background:var(--s2)}
+.ch-add{padding:4px 10px;border-radius:6px;font-size:13px;cursor:pointer;color:var(--mu);border:1px dashed var(--bd);background:transparent;transition:all .15s}
+.ch-add:hover{border-color:var(--ac);color:var(--ac)}
+.msgs{flex:1;overflow-y:auto;padding:12px 24px}
+.msg{padding:4px 0;line-height:1.6;display:flex;gap:8px;align-items:baseline}
+.msg .t{color:var(--mu);font:12px var(--mono);flex-shrink:0}
+.msg .a{font:13px var(--mono);flex-shrink:0}
+.msg .a.me{color:var(--ac)}
+.msg .a.other{color:var(--blue)}
+.msg .you-tag{font-size:11px;color:var(--mu);flex-shrink:0}
+.msg .c{word-break:break-word}
+.chat-in{display:flex;gap:8px;padding:12px 24px;border-top:1px solid var(--bd);background:var(--s1);flex-shrink:0}
+.chat-in input{flex:1}
+.empty{color:var(--mu);text-align:center;padding:80px 0;font-size:14px}
+
+/* Cards */
 .card{background:var(--s1);border:1px solid var(--bd);border-radius:12px;padding:24px;margin-bottom:16px}
-input[type=text]{width:100%;background:var(--s2);border:1px solid var(--bd);border-radius:8px;padding:10px 14px;color:var(--tx);font:15px var(--sans);outline:none}
+.srv-card{display:flex;align-items:center;justify-content:space-between;background:var(--s2);border:1px solid var(--bd);border-radius:10px;padding:14px 18px;margin-bottom:8px;cursor:pointer;transition:border-color .15s}
+.srv-card:hover{border-color:var(--ac)}
+.srv-card .name{font-weight:600}
+.srv-card .meta{color:var(--mu);font-size:13px}
+.srv-card .arrow{color:var(--mu);font-size:16px}
+
+.choice{background:var(--s2);border:1px solid var(--bd);border-radius:10px;padding:20px;cursor:pointer;transition:border-color .15s;margin-bottom:12px}
+.choice:hover{border-color:var(--ac)}
+.choice h3{font-size:15px;font-weight:600;margin-bottom:2px}
+.choice p{font-size:13px;color:var(--mu)}
+
+/* Form elements */
+input[type=text]{width:100%;background:var(--s2);border:1px solid var(--bd);border-radius:8px;padding:10px 14px;color:var(--tx);font:15px var(--sans);outline:none;transition:border-color .15s}
 input:focus{border-color:var(--ac)}
 input::placeholder{color:var(--mu)}
 .btn{display:inline-flex;align-items:center;gap:6px;padding:10px 20px;border:none;border-radius:8px;cursor:pointer;font:500 15px var(--sans);transition:opacity .15s}
 .btn:hover{opacity:.85}.btn:disabled{opacity:.35;cursor:wait}
 .btn-p{background:var(--ac);color:#000}
+.btn-s{background:var(--acd);color:var(--ac)}
 .btn-o{background:transparent;border:1px solid var(--bd);color:var(--tx)}
 .btn-o:hover{border-color:var(--ac)}
+.btn-sm{padding:6px 14px;font-size:13px}
+
+/* Utilities */
 .mono{font-family:var(--mono);font-size:13px}
 .fp{color:var(--ac);font-family:var(--mono)}
 .mu{color:var(--mu)}.sm{font-size:13px}
 .mt{margin-top:16px}.mb{margin-bottom:16px}
 .flex{display:flex;gap:12px}
 .hidden{display:none!important}
-.steps{display:flex;gap:8px;margin-bottom:28px}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--bd)}
-.dot.on{background:var(--ac)}.dot.done{background:var(--acd)}
-.choice{background:var(--s2);border:1px solid var(--bd);border-radius:10px;padding:20px;cursor:pointer;transition:border-color .15s;margin-bottom:12px}
-.choice:hover{border-color:var(--ac)}
-.choice h3{font-size:15px;font-weight:600;margin-bottom:2px}
-.choice p{font-size:13px;color:var(--mu)}
+.err{color:var(--er);font-size:13px;margin-top:8px}
+
 .pk-box{background:var(--s2);border:1px solid var(--bd);border-radius:8px;padding:12px;font:12px var(--mono);word-break:break-all;color:var(--mu);user-select:all;cursor:pointer;transition:border-color .15s}
 .pk-box:hover{border-color:var(--ac)}
-.tag{display:inline-block;padding:2px 8px;border-radius:4px;font-size:12px;background:var(--acd);color:var(--ac)}
-.err{color:var(--er);font-size:13px;margin-top:8px}
-.srv-item{display:flex;align-items:center;justify-content:space-between;background:var(--s2);border:1px solid var(--bd);border-radius:10px;padding:14px 18px;margin-bottom:8px;cursor:pointer;transition:border-color .15s}
-.srv-item:hover{border-color:var(--ac)}
-.chat-wrap{display:flex;flex-direction:column;height:calc(100vh - 80px)}
-.chat-hdr{padding:10px 0;border-bottom:1px solid var(--bd);margin-bottom:8px}
-.ch-tabs{display:flex;gap:4px;margin-top:8px;flex-wrap:wrap}
-.ch-tab{padding:3px 12px;border-radius:6px;font-size:13px;cursor:pointer;background:var(--s2);border:1px solid var(--bd);color:var(--mu);transition:all .15s}
-.ch-tab.on{border-color:var(--ac);color:var(--ac)}
-.msgs{flex:1;overflow-y:auto;padding:4px 0}
-.msg{padding:3px 0;line-height:1.6}
-.msg .t{color:var(--mu);font:12px var(--mono);margin-right:8px}
-.msg .a{color:var(--ac);font:13px var(--mono);margin-right:8px}
-.chat-in{display:flex;gap:8px;padding-top:10px;border-top:1px solid var(--bd)}
-.chat-in input{flex:1}
-.empty{color:var(--mu);text-align:center;padding:60px 0}
+
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--bd);border-top-color:var(--ac);border-radius:50%;animation:sp .6s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
-.info-box{background:var(--s2);border:1px solid var(--bd);border-radius:8px;padding:14px;margin-top:16px}
-.info-box code{font-family:var(--mono);font-size:13px;color:var(--ac)}
+
+/* Invite drawer */
+.drawer-overlay{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:100;opacity:0;pointer-events:none;transition:opacity .2s}
+.drawer-overlay.open{opacity:1;pointer-events:auto}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:380px;max-width:100vw;background:var(--s1);border-left:1px solid var(--bd);z-index:101;transform:translateX(100%);transition:transform .25s ease;overflow-y:auto;padding:24px}
+.drawer.open{transform:translateX(0)}
+.drawer h3{font-size:14px;font-weight:600;color:var(--mu);text-transform:uppercase;letter-spacing:.5px;margin-bottom:12px;margin-top:24px}
+.drawer h3:first-child{margin-top:0}
+.drawer .close{position:absolute;top:16px;right:16px;background:none;border:none;color:var(--mu);cursor:pointer;font-size:20px;padding:4px}
+.drawer .close:hover{color:var(--tx)}
+.copy-row{display:flex;gap:8px;align-items:stretch}
+.copy-row input{flex:1;font:13px var(--mono)}
+.copy-row .btn{flex-shrink:0}
+.member-item{display:flex;align-items:center;gap:8px;padding:8px 0;font:13px var(--mono);color:var(--ac)}
+.member-item.is-you{color:var(--ac)}
+.member-item .you-label{font-family:var(--sans);font-size:12px;color:var(--mu)}
+
+/* Modal */
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:200;display:flex;align-items:center;justify-content:center;opacity:0;pointer-events:none;transition:opacity .2s}
+.modal-overlay.open{opacity:1;pointer-events:auto}
+.modal{background:var(--s1);border:1px solid var(--bd);border-radius:14px;padding:28px;width:380px;max-width:calc(100vw - 40px)}
+.modal h2{font-size:17px;font-weight:600;margin-bottom:16px}
+
+/* Responsive */
+@media(max-width:600px){
+  .header{padding:10px 16px}
+  #v-home{padding:24px 16px}
+  .chat-top{padding:8px 16px}
+  .ch-bar{padding:6px 16px}
+  .msgs{padding:10px 16px}
+  .chat-in{padding:10px 16px}
+  .drawer{width:100vw}
+}
 </style>
 </head>
 <body>
-<div id="app">
 
-<!-- Step 1: Identity -->
-<div id="v-id">
-  <div class="steps"><div class="dot on"></div><div class="dot"></div><div class="dot"></div></div>
-  <h1>gittogether</h1>
-  <h2>encrypted chat over git</h2>
-  <div class="card" id="id-card">
-    <div id="no-id">
-      <p class="mb">Create your cryptographic identity. This generates a keypair for encrypting and decrypting messages.</p>
-      <button class="btn btn-p" onclick="createId()">Create Identity</button>
-    </div>
-    <div id="has-id" class="hidden">
-      <div class="flex mb" style="align-items:center">
-        <span class="tag">identity</span>
-        <span class="fp" id="fp"></span>
+<!-- Header -->
+<div class="header">
+  <span class="brand">gittogether</span>
+  <div class="id-chip" id="id-chip" onclick="copy(this)" title="Click to copy public key" style="display:none">
+    <span class="dot"></span>
+    <span id="hdr-fp"></span>
+  </div>
+</div>
+
+<div class="main">
+
+<!-- Home View -->
+<div id="v-home">
+  <div class="inner">
+    <div id="home-loading" style="text-align:center;padding:80px 0"><span class="spin"></span></div>
+
+    <div id="home-content" class="hidden">
+      <h1>Welcome</h1>
+      <h2>Encrypted chat over git</h2>
+
+      <!-- Server list -->
+      <div id="srv-list"></div>
+
+      <!-- Options -->
+      <div id="srv-pick">
+        <div class="choice" onclick="showCreate()">
+          <h3>Create a server</h3>
+          <p>Start a new encrypted community</p>
+        </div>
+        <div class="choice" onclick="showJoin()">
+          <h3>Join a server</h3>
+          <p>Clone an existing repository</p>
+        </div>
       </div>
-      <div class="pk-box" id="pk" onclick="copyPk()" title="Click to copy"></div>
-      <p class="mu sm mt">Your public key. Share with server admins to get invited.</p>
-      <button class="btn btn-p mt" onclick="step2()">Continue</button>
-    </div>
-  </div>
-</div>
 
-<!-- Step 2: Create / Join -->
-<div id="v-srv" class="hidden">
-  <div class="steps"><div class="dot done"></div><div class="dot on"></div><div class="dot"></div></div>
-  <h1>Get started</h1>
-  <h2>Create a new server or join an existing one</h2>
-  <div id="srv-list"></div>
-  <div id="srv-pick">
-    <div class="choice" onclick="showNew()">
-      <h3>Create a server</h3>
-      <p>Start a new encrypted community</p>
-    </div>
-    <div class="choice" onclick="showJoin()">
-      <h3>Join a server</h3>
-      <p>Clone an existing repository</p>
-    </div>
-  </div>
-  <div id="f-new" class="card hidden">
-    <p class="mb" style="font-weight:500">Create a server</p>
-    <input type="text" id="i-name" placeholder="Server name" onkeydown="if(event.key==='Enter')doInit()">
-    <div class="err hidden" id="e-new"></div>
-    <div class="flex mt">
-      <button class="btn btn-o" onclick="showPick()">Back</button>
-      <button class="btn btn-p" id="b-new" onclick="doInit()">Create</button>
-    </div>
-    <div id="init-done" class="info-box hidden">
-      <p class="sm mb">Server created! To publish to GitHub:</p>
-      <code id="init-cmds"></code>
-    </div>
-  </div>
-  <div id="f-join" class="card hidden">
-    <p class="mb" style="font-weight:500">Join a server</p>
-    <input type="text" id="i-url" placeholder="https://github.com/user/server.git" onkeydown="if(event.key==='Enter')doClone()">
-    <div class="err hidden" id="e-join"></div>
-    <div class="flex mt">
-      <button class="btn btn-o" onclick="showPick()">Back</button>
-      <button class="btn btn-p" id="b-join" onclick="doClone()">Join</button>
-    </div>
-  </div>
-</div>
-
-<!-- Step 3: Chat -->
-<div id="v-chat" class="hidden">
-  <div class="chat-wrap">
-    <div class="chat-hdr">
-      <div class="flex" style="align-items:center;justify-content:space-between">
-        <strong id="c-name"></strong>
-        <button class="btn btn-o" onclick="step2()" style="padding:4px 12px;font-size:13px">servers</button>
+      <!-- Create form -->
+      <div id="f-create" class="card hidden">
+        <p class="mb" style="font-weight:500">Create a server</p>
+        <input type="text" id="i-name" placeholder="Server name" onkeydown="if(event.key==='Enter')doInit()">
+        <div class="err hidden" id="e-create"></div>
+        <div class="flex mt" id="create-btns">
+          <button class="btn btn-o" onclick="showPick()">Back</button>
+          <button class="btn btn-p" id="b-create" onclick="doInit()">Create</button>
+        </div>
+        <div id="post-create" class="hidden" style="margin-top:16px">
+          <div id="publish-section">
+            <button class="btn btn-s" id="b-publish" onclick="doPublish()" style="margin-right:8px">Publish to GitHub</button>
+            <button class="btn btn-p" id="b-open-chat" onclick="openCreated()">Open Chat</button>
+          </div>
+          <div id="publish-done" class="hidden" style="margin-top:12px">
+            <p class="sm" style="color:var(--ac)">Published! Remote URL set.</p>
+          </div>
+        </div>
       </div>
-      <div class="ch-tabs" id="c-tabs"></div>
-    </div>
-    <div class="msgs" id="c-msgs"></div>
-    <div class="chat-in">
-      <input type="text" id="c-in" placeholder="Type a message..." onkeydown="if(event.key==='Enter')sendMsg()">
-      <button class="btn btn-p" onclick="sendMsg()">Send</button>
+
+      <!-- Join form -->
+      <div id="f-join" class="card hidden">
+        <p class="mb" style="font-weight:500">Join a server</p>
+        <input type="text" id="i-url" placeholder="https://github.com/user/server.git" onkeydown="if(event.key==='Enter')doClone()">
+        <div class="err hidden" id="e-join"></div>
+        <div class="flex mt">
+          <button class="btn btn-o" onclick="showPick()">Back</button>
+          <button class="btn btn-p" id="b-join" onclick="doClone()">Clone</button>
+        </div>
+      </div>
     </div>
   </div>
 </div>
 
+<!-- Chat View -->
+<div id="v-chat">
+  <div class="chat-top">
+    <div class="left">
+      <span class="srv-name" id="c-name"></span>
+    </div>
+    <div class="right">
+      <button class="btn btn-o btn-sm" onclick="openInviteDrawer()">Invite</button>
+      <button class="btn btn-o btn-sm" onclick="goHome()">Servers</button>
+    </div>
+  </div>
+  <div class="ch-bar" id="c-tabs"></div>
+  <div class="msgs" id="c-msgs"></div>
+  <div class="chat-in">
+    <input type="text" id="c-in" placeholder="Type a message..." onkeydown="if(event.key==='Enter')sendMsg()">
+    <button class="btn btn-p" onclick="sendMsg()">Send</button>
+  </div>
 </div>
+
+</div><!-- /main -->
+
+<!-- Invite Drawer -->
+<div class="drawer-overlay" id="drawer-overlay" onclick="closeInviteDrawer()"></div>
+<div class="drawer" id="drawer">
+  <button class="close" onclick="closeInviteDrawer()">&times;</button>
+
+  <h3>Share This Server</h3>
+  <div class="copy-row">
+    <input type="text" id="d-clone-url" readonly>
+    <button class="btn btn-o btn-sm" onclick="copy(document.getElementById('d-clone-url'))">Copy</button>
+  </div>
+
+  <h3>Invite by Public Key</h3>
+  <div class="copy-row">
+    <input type="text" id="d-invite-pk" placeholder="Paste their public key (hex)">
+    <button class="btn btn-p btn-sm" id="b-invite" onclick="doInvite()">Add</button>
+  </div>
+  <div class="err hidden" id="e-invite" style="margin-bottom:8px"></div>
+
+  <h3>Your Public Key</h3>
+  <div class="pk-box" id="d-my-pk" onclick="copy(this)" title="Click to copy"></div>
+
+  <h3>Members</h3>
+  <div id="d-members"></div>
+</div>
+
+<!-- New Channel Modal -->
+<div class="modal-overlay" id="modal-overlay" onclick="closeChModal()">
+  <div class="modal" onclick="event.stopPropagation()">
+    <h2>New Channel</h2>
+    <input type="text" id="i-ch-name" placeholder="channel-name" onkeydown="if(event.key==='Enter')doNewCh()">
+    <div class="err hidden" id="e-ch"></div>
+    <div class="flex mt">
+      <button class="btn btn-o" onclick="closeChModal()">Cancel</button>
+      <button class="btn btn-p" id="b-new-ch" onclick="doNewCh()">Create</button>
+    </div>
+  </div>
+</div>
+
 <script>
-const S={id:null,srvs:[],cur:null,ch:'general',poll:null};
+const S = {
+  id: null,
+  srvs: [],
+  cur: null,      // current server path
+  curName: '',
+  ch: 'general',
+  poll: null,
+  lastCreated: null  // path of last created server
+};
 
-async function api(m,u,b){
-  const o={method:m,headers:{}};
-  if(b){o.headers['Content-Type']='application/json';o.body=JSON.stringify(b)}
-  const r=await fetch(u,o);
-  const d=await r.json();
-  if(d.error)throw new Error(d.error);
+// ── API helper ──────────────────────────────────────────────────────────────
+
+async function api(m, u, b) {
+  const o = { method: m, headers: {} };
+  if (b) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(b); }
+  const r = await fetch(u, o);
+  const d = await r.json();
+  if (d.error) throw new Error(d.error);
   return d;
 }
 
-async function boot(){
-  try{
-    const s=await api('GET','/api/status');
-    S.id=s.identity;S.srvs=s.servers;
-    if(S.id)showId(S.id);
-  }catch(e){console.error(e)}
+// ── Boot ────────────────────────────────────────────────────────────────────
+
+async function boot() {
+  try {
+    const s = await api('GET', '/api/status');
+    if (!s.identity) {
+      // Auto-create identity
+      const id = await api('POST', '/api/identity');
+      S.id = id;
+    } else {
+      S.id = s.identity;
+    }
+    S.srvs = s.servers;
+
+    // Show header chip
+    $('id-chip').style.display = '';
+    $('id-chip').dataset.copy = S.id.pubkey;
+    $('hdr-fp').textContent = S.id.fingerprint;
+
+    $('home-loading').classList.add('hidden');
+    $('home-content').classList.remove('hidden');
+    renderSrvs();
+  } catch (e) {
+    console.error(e);
+    $('home-loading').innerHTML = '<p class="err">Failed to connect</p>';
+  }
 }
 
-function showId(id){
-  $('no-id').classList.add('hidden');
-  $('has-id').classList.remove('hidden');
-  $('fp').textContent=id.fingerprint;
-  $('pk').textContent=id.pubkey;
+// ── Home view ───────────────────────────────────────────────────────────────
+
+function renderSrvs() {
+  const el = $('srv-list');
+  if (!S.srvs.length) { el.innerHTML = ''; return; }
+  el.innerHTML = '<p class="mu sm mb">Your servers</p>' +
+    S.srvs.map(s =>
+      `<div class="srv-card" onclick="openSrv('${esc(s.path)}')">
+        <div><span class="name">${esc(s.name)}</span><span class="meta"> &mdash; ${s.channels.length} channel${s.channels.length !== 1 ? 's' : ''}</span></div>
+        <span class="arrow">&rarr;</span>
+      </div>`
+    ).join('') + '<div style="margin-bottom:16px"></div>';
 }
 
-async function createId(){
-  try{const id=await api('POST','/api/identity');S.id=id;showId(id)}
-  catch(e){alert(e.message)}
-}
-
-function copyPk(){
-  navigator.clipboard.writeText(S.id.pubkey);
-  const el=$('pk'),t=el.textContent;
-  el.textContent='Copied!';setTimeout(()=>el.textContent=t,1000);
-}
-
-function step2(){
-  show('v-srv');renderSrvs();showPick();
-}
-
-function showPick(){
+function showPick() {
   $('srv-pick').classList.remove('hidden');
-  $('f-new').classList.add('hidden');
+  $('f-create').classList.add('hidden');
   $('f-join').classList.add('hidden');
 }
-function showNew(){
+function showCreate() {
   $('srv-pick').classList.add('hidden');
-  $('f-new').classList.remove('hidden');
-  $('init-done').classList.add('hidden');
+  $('f-create').classList.remove('hidden');
+  $('post-create').classList.add('hidden');
+  $('e-create').classList.add('hidden');
+  $('b-create').textContent = 'Create';
+  $('b-create').disabled = false;
+  $('b-create').onclick = doInit;
+  $('create-btns').classList.remove('hidden');
+  $('i-name').value = '';
   $('i-name').focus();
 }
-function showJoin(){
+function showJoin() {
   $('srv-pick').classList.add('hidden');
   $('f-join').classList.remove('hidden');
+  $('e-join').classList.add('hidden');
+  $('i-url').value = '';
   $('i-url').focus();
 }
 
-function renderSrvs(){
-  const el=$('srv-list');
-  if(!S.srvs.length){el.innerHTML='';return}
-  el.innerHTML='<p class="mu sm mb">Your servers:</p>'+
-    S.srvs.map(s=>`<div class="srv-item" onclick="openSrv('${esc(s.path)}')">
-      <div><strong>${esc(s.name)}</strong><span class="mu sm"> &mdash; ${s.channels.length} ch</span></div>
-      <span class="mu">&rarr;</span></div>`).join('')+'<div style="margin-bottom:16px"></div>';
-}
+// ── Create server ───────────────────────────────────────────────────────────
 
-async function doInit(){
-  const name=$('i-name').value.trim();if(!name)return;
-  const err=$('e-new'),btn=$('b-new');
-  err.classList.add('hidden');btn.disabled=true;btn.innerHTML='<span class="spin"></span> Creating...';
-  try{
-    const r=await api('POST','/api/server/init',{name});
+async function doInit() {
+  const name = $('i-name').value.trim();
+  if (!name) return;
+  const err = $('e-create'), btn = $('b-create');
+  err.classList.add('hidden');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spin"></span> Creating...';
+  try {
+    const r = await api('POST', '/api/server/init', { name });
     S.srvs.push(r);
-    $('init-done').classList.remove('hidden');
-    $('init-cmds').innerHTML=`cd ${esc(name)}<br>gh repo create ${esc(name)} --public --source=. --push`;
-    btn.innerHTML='Open Chat';btn.disabled=false;
-    btn.onclick=()=>openSrv(r.path);
-  }catch(e){
-    err.textContent=e.message;err.classList.remove('hidden');
-    btn.innerHTML='Create';btn.disabled=false;
+    S.lastCreated = r.path;
+    $('create-btns').classList.add('hidden');
+    $('post-create').classList.remove('hidden');
+    $('publish-done').classList.add('hidden');
+    $('publish-section').classList.remove('hidden');
+
+    // Check if gh is available
+    try {
+      const info = await api('GET', '/api/server/git-info?path=' + encodeURIComponent(r.path));
+      if (!info.gh_available) {
+        $('b-publish').style.display = 'none';
+      }
+    } catch (e) { /* ignore */ }
+  } catch (e) {
+    err.textContent = e.message;
+    err.classList.remove('hidden');
+    btn.innerHTML = 'Create';
+    btn.disabled = false;
   }
 }
 
-async function doClone(){
-  const url=$('i-url').value.trim();if(!url)return;
-  const err=$('e-join'),btn=$('b-join');
-  err.classList.add('hidden');btn.disabled=true;btn.innerHTML='<span class="spin"></span> Cloning...';
-  try{
-    const r=await api('POST','/api/server/clone',{url});
-    S.srvs.push(r);openSrv(r.path);
-  }catch(e){
-    err.textContent=e.message;err.classList.remove('hidden');
-    btn.innerHTML='Join';btn.disabled=false;
+function openCreated() {
+  if (S.lastCreated) openSrv(S.lastCreated);
+}
+
+async function doPublish() {
+  if (!S.lastCreated) return;
+  const btn = $('b-publish');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spin"></span> Publishing...';
+  try {
+    await api('POST', '/api/server/publish', { path: S.lastCreated });
+    $('publish-section').classList.add('hidden');
+    $('publish-done').classList.remove('hidden');
+  } catch (e) {
+    btn.innerHTML = 'Publish to GitHub';
+    btn.disabled = false;
+    alert(e.message);
   }
 }
 
-async function openSrv(path){
-  S.cur=path;S.ch='general';
-  show('v-chat');
-  try{
-    const d=await api('GET','/api/server/channels?path='+encodeURIComponent(path));
-    $('c-name').textContent=d.name;
-    if(d.channels.length&&!d.channels.includes(S.ch))S.ch=d.channels[0];
-    $('c-tabs').innerHTML=d.channels.map(c=>
-      `<div class="ch-tab${c===S.ch?' on':''}" onclick="swCh('${esc(c)}')">#${esc(c)}</div>`
-    ).join('');
-    await loadMsgs();startPoll();
-  }catch(e){console.error(e)}
+// ── Clone server ────────────────────────────────────────────────────────────
+
+async function doClone() {
+  const url = $('i-url').value.trim();
+  if (!url) return;
+  const err = $('e-join'), btn = $('b-join');
+  err.classList.add('hidden');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spin"></span> Cloning...';
+  try {
+    const r = await api('POST', '/api/server/clone', { url });
+    S.srvs.push(r);
+    openSrv(r.path);
+  } catch (e) {
+    err.textContent = e.message;
+    err.classList.remove('hidden');
+    btn.innerHTML = 'Clone';
+    btn.disabled = false;
+  }
 }
 
-function swCh(ch){
-  S.ch=ch;
-  document.querySelectorAll('.ch-tab').forEach(e=>e.classList.toggle('on',e.textContent==='#'+ch));
+// ── Chat view ───────────────────────────────────────────────────────────────
+
+async function openSrv(path) {
+  S.cur = path;
+  S.ch = 'general';
+  showView('chat');
+  $('c-msgs').innerHTML = '<p class="empty"><span class="spin"></span></p>';
+  try {
+    const d = await api('GET', '/api/server/channels?path=' + encodeURIComponent(path));
+    S.curName = d.name;
+    $('c-name').textContent = d.name;
+    if (d.channels.length && !d.channels.includes(S.ch)) S.ch = d.channels[0];
+    renderTabs(d.channels);
+    await loadMsgs();
+    startPoll();
+  } catch (e) {
+    console.error(e);
+    $('c-msgs').innerHTML = '<p class="empty">Failed to load server</p>';
+  }
+}
+
+function renderTabs(channels) {
+  $('c-tabs').innerHTML = channels.map(c =>
+    `<div class="ch-tab${c === S.ch ? ' on' : ''}" onclick="swCh('${esc(c)}')">#${esc(c)}</div>`
+  ).join('') + '<div class="ch-add" onclick="openChModal()">+ channel</div>';
+}
+
+function swCh(ch) {
+  S.ch = ch;
+  document.querySelectorAll('.ch-tab').forEach(e =>
+    e.classList.toggle('on', e.textContent === '#' + ch)
+  );
   loadMsgs();
 }
 
-async function loadMsgs(){
-  try{
-    const d=await api('GET',`/api/server/messages?path=${encodeURIComponent(S.cur)}&channel=${encodeURIComponent(S.ch)}&limit=100`);
-    const el=$('c-msgs');
-    if(!d.messages.length){el.innerHTML='<p class="empty">No messages yet. Say something!</p>';return}
-    const atBottom=el.scrollHeight-el.scrollTop-el.clientHeight<60;
-    el.innerHTML=d.messages.map(m=>
-      `<div class="msg"><span class="t">${esc(m.time)}</span><span class="a">${esc(m.author)}</span><span>${esc(m.content)}</span></div>`
-    ).join('');
-    if(atBottom)el.scrollTop=el.scrollHeight;
-  }catch(e){console.error(e)}
+async function loadMsgs() {
+  try {
+    const d = await api('GET', `/api/server/messages?path=${encodeURIComponent(S.cur)}&channel=${encodeURIComponent(S.ch)}&limit=100`);
+    const el = $('c-msgs');
+    if (!d.messages.length) {
+      el.innerHTML = '<p class="empty">No messages yet. Say something!</p>';
+      return;
+    }
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+    const myFp = S.id ? S.id.fingerprint : '';
+    el.innerHTML = d.messages.map(m => {
+      const isMe = m.author === myFp;
+      return `<div class="msg"><span class="t">${esc(m.time)}</span><span class="a ${isMe ? 'me' : 'other'}">${esc(m.author)}</span>${isMe ? '<span class="you-tag">(you)</span>' : ''}<span class="c">${esc(m.content)}</span></div>`;
+    }).join('');
+    if (atBottom) el.scrollTop = el.scrollHeight;
+  } catch (e) { console.error(e); }
 }
 
-async function sendMsg(){
-  const inp=$('c-in'),txt=inp.value.trim();if(!txt)return;
-  inp.value='';inp.disabled=true;
-  try{
-    await api('POST','/api/server/send',{path:S.cur,channel:S.ch,content:txt});
+async function sendMsg() {
+  const inp = $('c-in'), txt = inp.value.trim();
+  if (!txt) return;
+  inp.value = '';
+  inp.disabled = true;
+  try {
+    await api('POST', '/api/server/send', { path: S.cur, channel: S.ch, content: txt });
     await loadMsgs();
-  }catch(e){inp.value=txt;console.error(e)}
-  finally{inp.disabled=false;inp.focus()}
+    $('c-msgs').scrollTop = $('c-msgs').scrollHeight;
+  } catch (e) { inp.value = txt; console.error(e); }
+  finally { inp.disabled = false; inp.focus(); }
 }
 
-function startPoll(){if(S.poll)clearInterval(S.poll);S.poll=setInterval(loadMsgs,4000)}
-function show(id){['v-id','v-srv','v-chat'].forEach(v=>$(v).classList.toggle('hidden',v!==id))}
-function $(id){return document.getElementById(id)}
-function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML}
+function startPoll() {
+  if (S.poll) clearInterval(S.poll);
+  S.poll = setInterval(loadMsgs, 4000);
+}
+
+function goHome() {
+  if (S.poll) { clearInterval(S.poll); S.poll = null; }
+  showView('home');
+  renderSrvs();
+}
+
+// ── Invite drawer ───────────────────────────────────────────────────────────
+
+async function openInviteDrawer() {
+  $('drawer-overlay').classList.add('open');
+  $('drawer').classList.add('open');
+  $('e-invite').classList.add('hidden');
+  $('d-invite-pk').value = '';
+
+  // My pubkey
+  if (S.id) $('d-my-pk').textContent = S.id.pubkey;
+
+  // Clone URL
+  try {
+    const info = await api('GET', '/api/server/git-info?path=' + encodeURIComponent(S.cur));
+    $('d-clone-url').value = info.remote_url || '(no remote set)';
+  } catch (e) {
+    $('d-clone-url').value = '(no remote set)';
+  }
+
+  // Members
+  try {
+    const data = await api('GET', '/api/server/members?path=' + encodeURIComponent(S.cur));
+    const myFp = S.id ? S.id.fingerprint : '';
+    $('d-members').innerHTML = data.members.map(m =>
+      `<div class="member-item${m.fingerprint === myFp ? ' is-you' : ''}">${esc(m.fingerprint)}${m.fingerprint === myFp ? ' <span class="you-label">(you)</span>' : ''}</div>`
+    ).join('') || '<p class="mu sm">No members</p>';
+  } catch (e) {
+    $('d-members').innerHTML = '<p class="mu sm">Failed to load</p>';
+  }
+}
+
+function closeInviteDrawer() {
+  $('drawer-overlay').classList.remove('open');
+  $('drawer').classList.remove('open');
+}
+
+async function doInvite() {
+  const pk = $('d-invite-pk').value.trim();
+  if (!pk) return;
+  const btn = $('b-invite'), err = $('e-invite');
+  err.classList.add('hidden');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spin"></span>';
+  try {
+    const r = await api('POST', '/api/server/invite', { path: S.cur, pubkey: pk });
+    $('d-invite-pk').value = '';
+    // Refresh members
+    await openInviteDrawer();
+  } catch (e) {
+    err.textContent = e.message;
+    err.classList.remove('hidden');
+  } finally {
+    btn.innerHTML = 'Add';
+    btn.disabled = false;
+  }
+}
+
+// ── New channel modal ───────────────────────────────────────────────────────
+
+function openChModal() {
+  $('modal-overlay').classList.add('open');
+  $('i-ch-name').value = '';
+  $('e-ch').classList.add('hidden');
+  setTimeout(() => $('i-ch-name').focus(), 100);
+}
+
+function closeChModal() {
+  $('modal-overlay').classList.remove('open');
+}
+
+async function doNewCh() {
+  const name = $('i-ch-name').value.trim();
+  if (!name) return;
+  const btn = $('b-new-ch'), err = $('e-ch');
+  err.classList.add('hidden');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spin"></span> Creating...';
+  try {
+    await api('POST', '/api/server/create-channel', { path: S.cur, name });
+    closeChModal();
+    // Reload channels and switch
+    const d = await api('GET', '/api/server/channels?path=' + encodeURIComponent(S.cur));
+    renderTabs(d.channels);
+    swCh(name);
+  } catch (e) {
+    err.textContent = e.message;
+    err.classList.remove('hidden');
+  } finally {
+    btn.innerHTML = 'Create';
+    btn.disabled = false;
+  }
+}
+
+// ── Copy to clipboard ───────────────────────────────────────────────────────
+
+function copy(el) {
+  let text;
+  if (el.dataset && el.dataset.copy) {
+    text = el.dataset.copy;
+  } else if (el.tagName === 'INPUT') {
+    text = el.value;
+  } else {
+    text = el.textContent;
+  }
+  navigator.clipboard.writeText(text);
+
+  // Visual feedback
+  const orig = el.tagName === 'INPUT' ? el.value : el.textContent;
+  if (el.tagName === 'INPUT') {
+    const prev = el.value;
+    el.value = 'Copied!';
+    setTimeout(() => el.value = prev, 1000);
+  } else {
+    const prev = el.textContent;
+    el.textContent = 'Copied!';
+    setTimeout(() => el.textContent = prev, 1000);
+  }
+}
+
+// ── View management ─────────────────────────────────────────────────────────
+
+function showView(v) {
+  if (v === 'chat') {
+    $('v-home').style.display = 'none';
+    $('v-chat').style.display = 'flex';
+  } else {
+    $('v-home').style.display = '';
+    $('v-chat').style.display = 'none';
+  }
+}
+
+// ── Utilities ───────────────────────────────────────────────────────────────
+
+function $(id) { return document.getElementById(id); }
+function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
 
 boot();
 </script>

@@ -14,7 +14,7 @@ mod web;
 #[command(name = "gittogether", version, about = "Encrypted chat over git repositories")]
 struct Cli {
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 #[derive(Subcommand)]
@@ -98,19 +98,19 @@ fn main() {
 
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
-        Commands::Setup => web::run(std::env::current_dir()?),
-        Commands::Identity => cmd_identity(),
-        Commands::Init { name } => cmd_init(&name),
-        Commands::Clone { url, dir } => cmd_clone(&url, dir.as_deref()),
-        Commands::Channels => cmd_channels(),
-        Commands::Channel { action } => match action {
+        None | Some(Commands::Setup) => web::run(std::env::current_dir()?),
+        Some(Commands::Identity) => cmd_identity(),
+        Some(Commands::Init { name }) => cmd_init(&name),
+        Some(Commands::Clone { url, dir }) => cmd_clone(&url, dir.as_deref()),
+        Some(Commands::Channels) => cmd_channels(),
+        Some(Commands::Channel { action }) => match action {
             ChannelAction::Create { name } => cmd_channel_create(&name),
         },
-        Commands::Send { channel, message } => cmd_send(&channel, &message),
-        Commands::Read { channel, limit } => cmd_read(&channel, limit),
-        Commands::Watch { channel } => cmd_watch(&channel),
-        Commands::Invite { pubkey } => cmd_invite(&pubkey),
-        Commands::Members => cmd_members(),
+        Some(Commands::Send { channel, message }) => cmd_send(&channel, &message),
+        Some(Commands::Read { channel, limit }) => cmd_read(&channel, limit),
+        Some(Commands::Watch { channel }) => cmd_watch(&channel),
+        Some(Commands::Invite { pubkey }) => cmd_invite(&pubkey),
+        Some(Commands::Members) => cmd_members(),
     }
 }
 
